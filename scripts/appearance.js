@@ -25,6 +25,28 @@
     { id: 'rose', name: 'Rosa', mode: 'light', bg: '#fcf0f3', surface: '#ffffff', chip: '#f5d9e1' },
     { id: 'lilac', name: 'Lila', mode: 'light', bg: '#f4f0fb', surface: '#ffffff', chip: '#e3d9f5' },
     { id: 'sand', name: 'Arena', mode: 'light', bg: '#f3efe8', surface: '#fbf9f5', chip: '#e3dccf' },
+    // Glass ("cristal"): a wallpaper behind translucent, blurred panels. bg / surface / chip are the
+    // colours the panels are tinted with; wall is the wallpaper (see glassCss).
+    { id: 'glass-aurora', name: 'Cristal · Aurora', mode: 'dark', glass: true, bg: '#0b1020', surface: '#141b34', chip: '#26305a',
+      wall: 'radial-gradient(900px 640px at 12% 8%,#1de9b6aa,transparent 62%),radial-gradient(820px 620px at 88% 22%,#7c4dffaa,transparent 62%),linear-gradient(135deg,#0b1020,#10162b)' },
+    { id: 'glass-sunset', name: 'Cristal · Atardecer', mode: 'dark', glass: true, bg: '#1a0f1f', surface: '#2a1630', chip: '#4a2650',
+      wall: 'radial-gradient(900px 640px at 10% 90%,#ff7a45aa,transparent 62%),radial-gradient(820px 620px at 90% 10%,#ff3d8baa,transparent 62%),linear-gradient(135deg,#1a0f1f,#2b1233)' },
+    { id: 'glass-ocean', name: 'Cristal · Océano', mode: 'dark', glass: true, bg: '#06161f', surface: '#0d2733', chip: '#154a5e',
+      wall: 'radial-gradient(900px 640px at 85% 90%,#00b8d4aa,transparent 62%),radial-gradient(820px 620px at 8% 15%,#2962ffaa,transparent 62%),linear-gradient(135deg,#06161f,#0a2230)' },
+    { id: 'glass-neon', name: 'Cristal · Neón', mode: 'dark', glass: true, bg: '#0a0713', surface: '#150d26', chip: '#2c1a52',
+      wall: 'radial-gradient(800px 600px at 15% 20%,#ff2bd6aa,transparent 60%),radial-gradient(800px 600px at 85% 80%,#00e5ffaa,transparent 60%),linear-gradient(135deg,#0a0713,#120a22)' },
+    { id: 'glass-smoke', name: 'Cristal · Humo', mode: 'dark', glass: true, bg: '#101113', surface: '#1b1d21', chip: '#32353c',
+      wall: 'radial-gradient(900px 640px at 20% 10%,#8a94a6aa,transparent 62%),radial-gradient(800px 600px at 85% 85%,#5c6b8099,transparent 62%),linear-gradient(135deg,#101113,#181a1f)' },
+    { id: 'glass-frost', name: 'Cristal · Escarcha', mode: 'light', glass: true, bg: '#eaf3fb', surface: '#ffffff', chip: '#d3e4f5',
+      wall: 'radial-gradient(900px 640px at 10% 10%,#8ec5ffcc,transparent 62%),radial-gradient(820px 620px at 90% 85%,#c4b5fdcc,transparent 62%),linear-gradient(135deg,#eaf3fb,#f5f9ff)' },
+    { id: 'glass-peach', name: 'Cristal · Durazno', mode: 'light', glass: true, bg: '#fdf0e8', surface: '#ffffff', chip: '#f8d9c6',
+      wall: 'radial-gradient(900px 640px at 85% 10%,#ffb38acc,transparent 62%),radial-gradient(820px 620px at 10% 90%,#ff9ec4cc,transparent 62%),linear-gradient(135deg,#fdf0e8,#fff7f1)' },
+    { id: 'glass-mint', name: 'Cristal · Menta', mode: 'light', glass: true, bg: '#e8f7ef', surface: '#ffffff', chip: '#cdeedb',
+      wall: 'radial-gradient(900px 640px at 15% 85%,#6ee7b7cc,transparent 62%),radial-gradient(820px 620px at 88% 12%,#7dd3fccc,transparent 62%),linear-gradient(135deg,#e8f7ef,#f3fbf7)' },
+    { id: 'glass-lilac', name: 'Cristal · Lavanda', mode: 'light', glass: true, bg: '#f1ecfb', surface: '#ffffff', chip: '#ddd2f4',
+      wall: 'radial-gradient(900px 640px at 12% 12%,#c4b5fdcc,transparent 62%),radial-gradient(820px 620px at 88% 88%,#f9a8d4cc,transparent 62%),linear-gradient(135deg,#f1ecfb,#faf7ff)' },
+    // Glass with the two colours the user picks (and, optionally, a picture)
+    { id: 'glass-custom', name: 'Cristal · Propio', mode: 'both', glass: true },
     { id: 'custom', name: 'Propio', mode: 'both' }
   ];
   var ACCENTS = ['', '#3ea6ff', '#22d3ee', '#4cc38a', '#ff9f1a', '#ff5d8f', '#a371f7', '#ff3b30'];
@@ -49,6 +71,7 @@
   function themeColors(mode) {
     var k = KEYS_BY_MODE[mode];
     var id = C.get(k.theme) || 'default';
+    if (id === 'glass-custom') return customGlass(mode);
     if (id === 'custom') {
       var bg = validColor(C.get(k.bg)) ? C.get(k.bg) : k.bgDefault;
       var surface = validColor(C.get(k.surface)) ? C.get(k.surface) : k.surfaceDefault;
@@ -56,6 +79,32 @@
     }
     var t = THEMES.filter(function (x) { return x.id === id && (x.mode === mode); })[0];
     return t && t.bg ? t : null;
+  }
+
+  // The user's own glass theme: two colours light up the corners of a dark (or light) base.
+  function customGlass(mode) {
+    var a = validColor(C.get('uiGlassA')) ? C.get('uiGlassA') : '#7c4dff';
+    var b = validColor(C.get('uiGlassB')) ? C.get('uiGlassB') : '#1de9b6';
+    var dark = mode === 'dark';
+    var bg = dark ? darken(a, 0.88) : lighten(a, 0.92);
+    var surface = dark ? lighten(bg, 0.07) : '#ffffff';
+    return {
+      id: 'glass-custom', glass: true, bg: bg, surface: surface, chip: dark ? lighten(bg, 0.2) : darken(bg, 0.07),
+      wall: 'radial-gradient(900px 640px at 12% 10%,' + a + (dark ? 'aa' : 'cc') + ',transparent 62%),' +
+        'radial-gradient(820px 620px at 88% 88%,' + b + (dark ? 'aa' : 'cc') + ',transparent 62%),linear-gradient(135deg,' + bg + ',' + bg + ')'
+    };
+  }
+
+  // The picture of a glass theme: the user's own image (an https address) or the theme's gradients.
+  var IMAGE_RE = /^https:\/\/[^\s"'()<>\\]{1,500}$/;
+  function validImage(u) { return typeof u === 'string' && IMAGE_RE.test(u.trim()); }
+  function wallFor(th, mode) {
+    var img = C.get('uiGlassImage');
+    if (validImage(img)) {
+      var tint = mode === 'dark' ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.25)';
+      return 'linear-gradient(' + tint + ',' + tint + '),url("' + img.trim() + '") center/cover no-repeat';
+    }
+    return th.wall;
   }
 
   function darken(hex, amount) {
@@ -94,14 +143,77 @@
       sel + ',' + sel + ' body,' + sel + ' ytd-app{background-color:' + th.bg + ' !important;}\n';
   }
 
+  function num(key, def, min, max) {
+    var v = Number(C.get(key));
+    return isFinite(v) && C.get(key) !== '' && C.get(key) != null ? Math.min(max, Math.max(min, v)) : def;
+  }
+  function alpha(hex, a) {
+    return hex + ('0' + Math.round(Math.min(1, Math.max(0, a)) * 255).toString(16)).slice(-2);
+  }
+
+  // CSS for a glass theme in one mode: the wallpaper on the page, translucent colours for the panels,
+  // and a blur behind the parts that float over the wallpaper (top bar, sidebar, menus, dialogs, the
+  // description and comments). The video grid is not blurred: hundreds of blurred cards would be slow.
+  function glassCss(th, sel, mode) {
+    var blur = num('uiGlassBlur', 18, 0, 40);
+    var op = num('uiGlassOpacity', 45, 10, 95) / 100;
+    var edge = C.get('uiGlassBorder') !== false;
+    var base = alpha(th.bg, op * 0.4), surf = alpha(th.surface, op), chip = alpha(th.chip, Math.min(1, op + 0.2));
+    var menu = alpha(th.surface, Math.min(0.97, op + 0.4));
+    var line = mode === 'dark' ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.09)';
+    var f = 'blur(' + blur + 'px) saturate(1.4)';
+    var glass = blur ? 'backdrop-filter:' + f + ' !important;-webkit-backdrop-filter:' + f + ' !important;' : '';
+    var rim = edge ? 'box-shadow:inset 0 0 0 1px ' + line + ' !important;' : '';
+    var css = sel + '{' +
+      '--pctube-blur:' + blur + 'px;' +
+      '--yt-sys-color-baseline--base-background:' + base + ' !important;' +
+      '--yt-sys-color-baseline--raised-background:' + surf + ' !important;' +
+      '--yt-sys-color-baseline--surface-container:' + surf + ' !important;' +
+      '--yt-sys-color-baseline--menu-background:' + menu + ' !important;' +
+      '--yt-sys-color-baseline--additive-background:' + chip + ' !important;' +
+      '--yt-sys-color-baseline--tonal-background:' + chip + ' !important;' +
+      '--yt-sys-color-baseline--button-chip-background-hover:' + chip + ' !important;' +
+      '--yt-sys-color-baseline--mono-tonal-hover:' + chip + ' !important;' +
+      '--yt-sys-color-baseline--frosted-glass-desktop:' + alpha(th.bg, op * 0.7) + ' !important;' +
+      '--yt-sys-color-baseline--outline-opaque:' + chip + ' !important;' +
+      '--yt-spec-base-background:' + base + ' !important;' +
+      '--yt-spec-general-background-a:' + base + ' !important;' +
+      '--yt-spec-brand-background-solid:' + surf + ' !important;' +
+      '--yt-spec-brand-background-primary:' + surf + ' !important;' +
+      '--yt-spec-raised-background:' + surf + ' !important;' +
+      '--yt-spec-menu-background:' + menu + ' !important;' +
+      '--yt-spec-general-background-b:' + surf + ' !important;' +
+      '--yt-spec-general-background-c:' + surf + ' !important;' +
+      '--yt-spec-badge-chip-background:' + chip + ' !important;' +
+      '--yt-spec-button-chip-background-hover:' + chip + ' !important;' +
+      '--yt-spec-additive-background:' + chip + ' !important;' +
+      '}\n' +
+      // the wallpaper sits on the page itself; the app on top of it lets it through
+      sel + '{background:' + wallFor(th, mode) + ' !important;background-attachment:fixed !important;background-size:cover !important;}\n' +
+      sel + ' body,' + sel + ' ytd-app,' + sel + ' ytd-page-manager,' + sel + ' #content.ytd-app{background:transparent !important;}\n';
+    // floating parts
+    css += [
+      sel + ' ytd-masthead', sel + ' ytd-masthead #background', sel + ' #guide-content', sel + ' ytd-mini-guide-renderer',
+      sel + ' #chips-wrapper', sel + ' ytd-feed-filter-chip-bar-renderer #chips-wrapper'
+    ].join(',') + '{background:' + surf + ' !important;' + glass + '}\n';
+    css += [
+      sel + ' ytd-popup-container tp-yt-paper-dialog', sel + ' ytd-popup-container ytd-menu-popup-renderer',
+      sel + ' ytd-popup-container tp-yt-iron-dropdown #contentWrapper', sel + ' ytd-multi-page-menu-renderer',
+      sel + ' ytd-popup-container yt-sheet-view-model', sel + ' ytd-engagement-panel-section-list-renderer',
+      sel + ' ytd-watch-metadata #description', sel + ' ytd-comments#comments', sel + ' ytd-searchbox #search-input'
+    ].join(',') + '{background:' + menu + ' !important;' + glass + rim + '}\n';
+    css += sel + ' ytd-watch-metadata #description,' + sel + ' ytd-comments#comments{border-radius:14px !important;background:' + surf + ' !important;}\n';
+    return css;
+  }
+
   function build() {
     var css = '';
 
     // Both modes are always emitted, each scoped to its own selector, so switching between light
     // and dark needs no rebuild.
     var dark = themeColors('dark'), light = themeColors('light');
-    if (dark) css += themeCss(dark, 'html[dark]');
-    if (light) css += themeCss(light, 'html:not([dark])');
+    if (dark) css += dark.glass ? glassCss(dark, 'html[dark]', 'dark') : themeCss(dark, 'html[dark]');
+    if (light) css += light.glass ? glassCss(light, 'html:not([dark])', 'light') : themeCss(light, 'html:not([dark])');
 
     var accent = C.get('uiAccent');
     if (validColor(accent)) {
@@ -221,7 +333,7 @@
   }
 
   var KEYS = ['uiMode', 'uiTheme', 'uiBg', 'uiSurface', 'uiThemeLight', 'uiBgLight', 'uiSurfaceLight', 'uiAccent', 'uiThumbs', 'uiGridCols', 'uiHideComments',
-    'uiHideRelated', 'uiHideChips', 'uiHideChat', 'uiHidePremium'];
+    'uiHideRelated', 'uiHideChips', 'uiHideChat', 'uiHidePremium', 'uiGlassBlur', 'uiGlassOpacity', 'uiGlassBorder', 'uiGlassA', 'uiGlassB', 'uiGlassImage'];
 
   window.pctube.appearance = {
     themes: THEMES,
@@ -231,12 +343,15 @@
     toggleMode: toggleMode,
     onMode: function (fn) { modeListeners.push(fn); },
     validColor: validColor,
+    validImage: validImage,
+    wallFor: function (t, dark) { return wallFor(t.id === 'glass-custom' ? customGlass(dark ? 'dark' : 'light') : t, dark ? 'dark' : 'light'); },
     // Back to YouTube's own look (also clears the advanced CSS).
     reset: function () {
       var d = { uiTheme: 'default', uiBg: '#0f0f0f', uiSurface: '#1a1a1a', uiAccent: '', uiThumbs: 'default',
         uiThemeLight: 'default', uiBgLight: '#ffffff', uiSurfaceLight: '#f2f2f2', uiMode: 'auto',
         uiGridCols: 0, uiZoom: 100, uiHideComments: false, uiHideRelated: false, uiHideChips: false,
-        uiHideChat: false, uiHidePremium: false, customCss: '' };
+        uiHideChat: false, uiHidePremium: false, customCss: '',
+        uiGlassBlur: 18, uiGlassOpacity: 45, uiGlassBorder: true, uiGlassA: '#7c4dff', uiGlassB: '#1de9b6', uiGlassImage: '' };
       for (var k in d) C.set(k, d[k]);
     },
     isDark: isDark

@@ -201,11 +201,13 @@
     var grid = h('div', { class: 'themes' });
     var cur = C.get(K.theme) || 'default';
     A.themes.filter(function (t) { return t.mode === 'both' || t.mode === (dark ? 'dark' : 'light'); }).forEach(function (t) {
+      var wall = t.glass ? A.wallFor(t, dark) : null;
       var colors = t.id === 'default' ? (dark ? ['#0f0f0f', '#212121', '#303030'] : ['#ffffff', '#f2f2f2', '#e5e5e5']) :
-        t.id === 'custom' ? [C.get(K.bg) || K.bgDefault, C.get(K.surface) || K.surfaceDefault, dark ? '#3a3a3a' : '#d9d9d9'] : [t.bg, t.surface, t.chip];
+        t.id === 'custom' ? [C.get(K.bg) || K.bgDefault, C.get(K.surface) || K.surfaceDefault, dark ? '#3a3a3a' : '#d9d9d9'] :
+        t.id === 'glass-custom' ? ['', dark ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.7)', dark ? 'rgba(255,255,255,.28)' : 'rgba(255,255,255,.9)'] : [t.bg, t.surface, t.chip];
       var card = h('button', { type: 'button', class: 'theme' + (cur === t.id ? ' on' : ''), 'aria-pressed': cur === t.id ? 'true' : 'false',
         onclick: function () { C.set(K.theme, t.id); rerender(); } }, [
-        h('div', { class: 'prev', style: 'background:' + colors[0] }, [
+        h('div', { class: 'prev', style: wall ? 'background:' + wall : 'background:' + colors[0] }, [
           h('div', { class: 'bar2', style: 'background:' + colors[1] }),
           h('div', { class: 'chip2', style: 'background:' + colors[2] })
         ]),
@@ -220,7 +222,46 @@
         h('label', {}, ['Tarjetas y menús ', colorInput(K.surface, K.surfaceDefault)])
       ]));
     }
+    if (cur === 'glass-custom') {
+      wrap.appendChild(h('div', { class: 'pair' }, [
+        h('label', {}, ['Color 1 ', glassColor('uiGlassA', '#7c4dff', rerender)]),
+        h('label', {}, ['Color 2 ', glassColor('uiGlassB', '#1de9b6', rerender)])
+      ]));
+    }
     return wrap;
+  }
+
+  // A colour of the custom glass theme: the previews are redrawn once you stop moving.
+  function glassColor(key, fallback, rerender) {
+    var inp = colorInput(key, fallback), timer = null;
+    inp.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(rerender, 400); });
+    return inp;
+  }
+
+  // Blur, opacity, edge and picture of the glass themes (shown only while one is selected).
+  function glassControls() {
+    var A = window.pctube.appearance;
+    var dark = A.isDark();
+    var id = C.get(A.keysByMode[dark ? 'dark' : 'light'].theme) || 'default';
+    if (id.indexOf('glass-') !== 0) return [];
+    var img = h('input', { type: 'text', spellcheck: 'false', placeholder: 'https://…/imagen.jpg', class: 'mono', style: 'width:100%;box-sizing:border-box' });
+    img.value = C.get('uiGlassImage') || '';
+    var msg = h('div', { class: 'd warn' });
+    function saveImage() {
+      var v = img.value.trim();
+      if (v && !A.validImage(v)) { msg.textContent = 'Debe ser una dirección que empiece por https://'; return; }
+      msg.textContent = '';
+      if (v !== (C.get('uiGlassImage') || '')) C.set('uiGlassImage', v);
+    }
+    img.addEventListener('change', saveImage);
+    img.addEventListener('blur', saveImage);
+    return [
+      h('div', { class: 'sub' }, 'Cristal'),
+      range('uiGlassBlur', 'Desenfoque', 'Cuánto se difumina el fondo detrás de la barra superior, el menú lateral, los menús y los cuadros. 0 = sin desenfoque (más rápido).', 0, 40, 2, ' px'),
+      range('uiGlassOpacity', 'Opacidad del cristal', 'Cuánto se ve el color de los paneles. Menos = más transparente y se ve más el fondo.', 10, 95, 5, '%'),
+      toggle('uiGlassBorder', 'Borde de luz', 'Un filo fino y claro alrededor de menús, comentarios y descripción, como el canto de un cristal.'),
+      h('div', { class: 'row col' }, [label('Imagen de fondo (opcional)', 'La dirección https de una imagen para usarla de fondo en lugar de los degradados del tema. Déjalo vacío para usar el del tema.'), img, msg])
+    ];
   }
 
   function accentPicker(rerender) {
@@ -280,6 +321,9 @@
       }),
       h('div', { class: 'sub' }, 'Avanzado')
     ];
+    // The glass controls go right after the theme picker.
+    var glass = glassControls();
+    if (glass.length) nodes.splice.apply(nodes, [2, 0].concat(glass));
     // Raw CSS is for people who know it: hidden until asked for.
     var holder = h('div', {});
     function showEditor() {
@@ -694,7 +738,7 @@
     '--line:var(--yt-sys-color-baseline--outline,rgba(255,255,255,.12));--hover:var(--yt-sys-color-baseline--additive-background,rgba(255,255,255,.1));--accent:var(--pctube-accent,#3ea6ff);',
     'font:14px/1.4 Roboto,Arial,sans-serif;color:var(--fg)}',
     '.backdrop{position:fixed;inset:0;z-index:2147483645;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}',
-    '.panel{width:min(820px,94vw);height:min(600px,88vh);background:var(--raised);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 48px rgba(0,0,0,.5)}',
+    '.panel{width:min(820px,94vw);height:min(600px,88vh);background:var(--raised);backdrop-filter:blur(var(--pctube-blur,0px));border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 48px rgba(0,0,0,.5)}',
     '.head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}',
     '.head h1{margin:0;font-size:18px;font-weight:500}',
     '.x{background:none;border:0;color:var(--fg);font-size:22px;cursor:pointer;width:36px;height:36px;border-radius:50%}',

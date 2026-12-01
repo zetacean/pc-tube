@@ -98,6 +98,12 @@ pub fn defaults() -> Value {
         "uiHideComments": false,
         "uiHideRelated": false,
         "uiHideChips": false,
+        "uiGlassBlur": 18,          // glass themes: blur behind the panels (px)
+        "uiGlassOpacity": 45,       // how much of the panel colour shows (%)
+        "uiGlassBorder": true,      // thin light edge on floating panels
+        "uiGlassA": "#7c4dff",      // "Cristal · Propio": the two colours of the wallpaper
+        "uiGlassB": "#1de9b6",
+        "uiGlassImage": "",         // optional picture (https address) as the wallpaper
         "uiHideChat": false,
         "uiHidePremium": false,
         "enableFeedFilter": true,

@@ -5,6 +5,9 @@ se publican tal cual en su *release* de GitHub (el workflow toma la sección de 
 
 ## [0.6.2]
 
+### Añadido
+- **Temas de cristal** (Ajustes → Apariencia): un fondo de colores con paneles translúcidos y desenfocados (barra superior, menú lateral, menús, comentarios y descripción). Vienen cinco oscuros (Aurora, Atardecer, Océano, Neón, Humo) y cuatro claros (Escarcha, Durazno, Menta, Lavanda), más **Cristal · Propio** con los dos colores que elijas. Se ajustan el **desenfoque**, la **opacidad** y el **borde de luz**, y se puede poner **una imagen tuya** (dirección https) de fondo. Cada modo, claro y oscuro, recuerda su tema; también se aplica al panel de ajustes.
+
 ### Cambiado
 - **Bloqueo de anuncios más difícil de detectar**, siguiendo lo que hace hoy uBlock Origin con YouTube: las funciones que PC Tube sustituye (`JSON.parse`, `fetch`, etc.) ya se hacen pasar por las originales, que es lo que YouTube comprueba; el filtro también se aplica a las respuestas de red en bruto y a las copias «limpias» de `fetch` que YouTube intenta obtener con un iframe oculto.
 - Si aun así YouTube muestra el aviso de que los bloqueadores infringen sus condiciones, PC Tube lo quita (la ventana emergente) o quita la pantalla de error sobre el reproductor, y reanuda el vídeo si se había pausado.
