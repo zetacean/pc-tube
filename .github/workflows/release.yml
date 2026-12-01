@@ -61,7 +61,7 @@ jobs:
         if: steps.ci.outputs.state == 'none'
         run: |
           cargo test
-          node --test tests/js
+          node --test "tests/js/*.test.mjs"
 
       - name: Build, zip and installer
         shell: pwsh

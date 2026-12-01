@@ -13,7 +13,7 @@ se publican tal cual en su *release* de GitHub (el workflow toma la sección de 
 - **Diagnóstico** (Ajustes → Diagnóstico): versión y WebView2, contadores del bloqueo de anuncios, una **autoprueba** de cada protección, estado del gestor de descargas y un informe que se copia con un botón.
 - **Idioma de la interfaz**: español o inglés (Ajustes → General; «Automático» sigue el idioma de Windows). Afecta a los ajustes, avisos, la cola, el gestor de descargas y los menús de la bandeja.
 - **Proxy** (Ajustes → General, y en el gestor): `http://`, `https://`, `socks4://` o `socks5://`. Lo usan las consultas de PC Tube, el gestor y yt-dlp; la página de YouTube lo usa al reiniciar PC Tube.
-- **Pruebas de los scripts de la página** (`node --test tests/js`): el bloqueo de anuncios, los temas, el idioma y los atajos se prueban contra un navegador simulado, y el CI las ejecuta.
+- **Pruebas de los scripts de la página** (`node --test "tests/js/*.test.mjs"`): el bloqueo de anuncios, los temas, el idioma y los atajos se prueban contra un navegador simulado, y el CI las ejecuta.
 
 ## [0.6.2]
 

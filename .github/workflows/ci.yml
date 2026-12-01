@@ -15,4 +15,4 @@ jobs:
       # The release build is made (once) by the Release workflow.
       - run: cargo test
       # The page scripts (ad blocker, themes, language...) run against a fake browser; Node comes with the runner.
-      - run: node --test tests/js
+      - run: node --test "tests/js/*.test.mjs"

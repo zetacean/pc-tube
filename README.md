@@ -98,7 +98,7 @@ con cualquier cliente CDP (`http://127.0.0.1:9222/json`). Esa sesión usa su pro
 `config-debug.json` y `window-debug.json`, y no comprueba actualizaciones. En cualquier
 compilación, `PCTUBE_NO_AUTOUPDATE=1` desactiva la actualización semanal de yt-dlp.
 
-Las pruebas son `cargo test` (Rust) y `node --test tests/js` (los scripts de la página, contra un
+Las pruebas son `cargo test` (Rust) y `node --test "tests/js/*.test.mjs"` (los scripts de la página, contra un
 navegador simulado; hace falta Node 18 o más). Ambas las ejecuta el CI.
 
 Todo lo que depende de cómo YouTube construye su página (anuncios, Shorts, DeArrow, botones
