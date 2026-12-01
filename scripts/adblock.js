@@ -2,6 +2,10 @@
 // Adapted from TizenTube (GPL-3.0) mods/features/adblock.js, which in turn is a minimal
 // reimplementation of the uBlock Origin "json-prune" rules for YouTube:
 // https://github.com/uBlockOrigin/uAssets/blob/3497eebd440f4871830b9b45af0afc406c6eb593/filters/filters.txt#L116
+// YouTube checks whether this kind of blocker is at work (it looks at the page's own JSON.parse /
+// fetch, makes a clean copy of fetch in a hidden iframe, and shows "Ad blockers violate YouTube's
+// Terms of Service"). The parts below the pruning make the blocker harder to notice, following
+// what uBlock Origin's "quick fixes" list does for YouTube (filters/quick-fixes.txt).
 (function () {
   'use strict';
   if (window.__pctubeAdblock) return;
@@ -10,6 +14,24 @@
   var enabled = function () {
     return !window.pctube || window.pctube.config.get('enableAdBlock') !== false;
   };
+
+  // Our replacements must look native: YouTube compares `fn.toString()` with "[native code]".
+  var nativeToString = Function.prototype.toString;
+  var disguise = new WeakMap();
+  function mask(fake, real) {
+    try {
+      disguise.set(fake, real);
+      Object.defineProperty(fake, 'name', { value: real.name, configurable: true });
+      Object.defineProperty(fake, 'length', { value: real.length, configurable: true });
+    } catch (e) { /* keep going: a visible hook is better than none */ }
+    return fake;
+  }
+  var fakeToString = function toString() {
+    var real = disguise.get(this);
+    return nativeToString.call(real || this);
+  };
+  disguise.set(fakeToString, nativeToString);
+  Function.prototype.toString = fakeToString;
 
   // Keys removed from player/next/browse payloads.
   var DROP_KEYS = { adPlacements: [], playerAds: false, adSlots: [] };
@@ -83,15 +105,15 @@
 
   // 1. JSON.parse (XHR/fetch text responses parsed by the page).
   var origParse = JSON.parse;
-  JSON.parse = function () {
+  JSON.parse = mask(function () {
     return process(origParse.apply(this, arguments));
-  };
+  }, origParse);
 
   // 2. Response.json() uses the native parser, so it needs its own hook.
   var origJson = Response.prototype.json;
-  Response.prototype.json = function () {
+  Response.prototype.json = mask(function () {
     return origJson.apply(this, arguments).then(process);
-  };
+  }, origJson);
 
   // 3. Data embedded in the initial HTML.
   ['ytInitialPlayerResponse', 'ytInitialData'].forEach(function (name) {
@@ -104,4 +126,131 @@
       });
     } catch (e) { /* already defined by the page */ }
   });
+
+  // 4. The raw text of the responses that carry ads (the page may read them in ways the hooks above
+  //    do not see: XHR with responseType "json", or text it parses with another realm's JSON.parse).
+  //    The ad keys are renamed, as uBlock Origin does, so the player finds none.
+  var AD_URL = /\/youtubei\/v1\/(?:player|get_watch|reel\/reel_item_watch|navigation\/resolve_url)|\/playlist\?|\/watch\?/;
+  var HAS_AD_KEYS = /"(?:adPlacements|adSlots|playerAds)"/;
+  var AD_KEYS = /"(?:adPlacements|adSlots|playerAds)"/g;
+  function scrub(text) {
+    if (typeof text !== 'string' || !HAS_AD_KEYS.test(text)) return text;
+    return text.replace(AD_KEYS, '"no_ads"');
+  }
+
+  var origFetch = window.fetch;
+  window.fetch = mask(function (input) {
+    var p = origFetch.apply(this, arguments);
+    var url = '';
+    try { url = typeof input === 'string' ? input : (input && input.url) || String(input || ''); } catch (e) { /* ignore */ }
+    if (!enabled() || !AD_URL.test(url)) return p;
+    return p.then(function (res) {
+      try {
+        if (!res || !res.ok) return res;
+        return res.clone().text().then(function (text) {
+          var clean = scrub(text);
+          if (clean === text) return res;
+          var out = new Response(clean, { status: res.status, statusText: res.statusText, headers: res.headers });
+          try { Object.defineProperty(out, 'url', { value: res.url }); } catch (e) { /* read only */ }
+          return out;
+        }, function () { return res; });
+      } catch (e) { return res; }
+    });
+  }, origFetch);
+
+  var xhrUrl = new WeakMap();
+  var xhrText = new WeakMap();
+  var origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = mask(function (method, url) {
+    try { xhrUrl.set(this, String(url)); xhrText.delete(this); } catch (e) { /* ignore */ }
+    return origOpen.apply(this, arguments);
+  }, origOpen);
+  ['response', 'responseText'].forEach(function (prop) {
+    var d = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, prop);
+    if (!d || !d.get) return;
+    var getter = d.get;
+    Object.defineProperty(XMLHttpRequest.prototype, prop, {
+      configurable: true,
+      enumerable: d.enumerable,
+      get: mask(function () {
+        var v = getter.call(this);
+        try {
+          if (!enabled() || this.readyState !== 4) return v;
+          var url = xhrUrl.get(this);
+          if (!url || !AD_URL.test(url)) return v;
+          if (typeof v === 'string') {
+            var key = prop + v.length;
+            var cached = xhrText.get(this);
+            if (cached && cached.key === key) return cached.text;
+            var clean = scrub(v);
+            xhrText.set(this, { key: key, text: clean });
+            return clean;
+          }
+          if (v && typeof v === 'object') return process(v);   // responseType "json": prune in place
+        } catch (e) { /* never break the page */ }
+        return v;
+      }, getter)
+    });
+  });
+
+  // 5. A hidden iframe gives the page a clean `fetch` and `JSON.parse` that our hooks do not touch.
+  //    Whenever one is added, give its window our versions (uBlock Origin's "prevent-dom-bypass").
+  function protectFrame(node) {
+    try {
+      if (!node || node.nodeType !== 1 || node.tagName !== 'IFRAME') return;
+      var w = node.contentWindow;
+      if (!w) return;
+      w.fetch = window.fetch;
+      w.JSON.parse = JSON.parse;
+      w.Response.prototype.json = Response.prototype.json;
+      w.XMLHttpRequest.prototype.open = XMLHttpRequest.prototype.open;
+      ['response', 'responseText'].forEach(function (prop) {
+        Object.defineProperty(w.XMLHttpRequest.prototype, prop, Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, prop));
+      });
+      w.Function.prototype.toString = Function.prototype.toString;
+    } catch (e) { /* cross-origin or already gone */ }
+  }
+  ['appendChild', 'insertBefore', 'replaceChild'].forEach(function (name) {
+    var orig = Node.prototype[name];
+    Node.prototype[name] = mask(function (node) {
+      var r = orig.apply(this, arguments);
+      protectFrame(node);
+      return r;
+    }, orig);
+  });
+  ['append', 'prepend'].forEach(function (name) {
+    var orig = Element.prototype[name];
+    Element.prototype[name] = mask(function () {
+      var r = orig.apply(this, arguments);
+      for (var i = 0; i < arguments.length; i++) protectFrame(arguments[i]);
+      return r;
+    }, orig);
+  });
+
+  // 6. If YouTube shows its "ad blockers are not allowed" message anyway, take it away and let the
+  //    video go on: the popup of the soft warning, and the error screen over the player of the hard one.
+  function dismissEnforcement() {
+    if (!enabled()) return;
+    var changed = false;
+    var msg = document.querySelector('ytd-enforcement-message-view-model');
+    if (msg) {
+      var dialog = msg.closest('tp-yt-paper-dialog') || msg.closest('ytd-popup-container > *') || msg;
+      dialog.remove();
+      Array.prototype.forEach.call(document.querySelectorAll('tp-yt-iron-overlay-backdrop'), function (b) { b.remove(); });
+      if (document.body && document.body.style.overflow === 'hidden') document.body.style.overflow = '';
+      changed = true;
+    }
+    var watch = document.querySelector('ytd-watch-flexy[player-unavailable]');
+    if (watch && watch.querySelector('#player-error-message-container a[href*="3037019"]')) {
+      watch.removeAttribute('player-unavailable');
+      var screen = watch.querySelector('yt-playability-error-supported-renderers#error-screen');
+      if (screen) screen.style.display = 'none';
+      changed = true;
+    }
+    if (changed) {
+      var player = document.getElementById('movie_player');
+      try { if (player && player.getPlayerState && player.getPlayerState() === 2) player.playVideo(); } catch (e) { /* ignore */ }
+    }
+  }
+  setInterval(dismissEnforcement, 1000);
 })();

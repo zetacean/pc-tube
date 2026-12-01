@@ -3,6 +3,12 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Las notas de cada versión
 se publican tal cual en su *release* de GitHub (el workflow toma la sección de la versión).
 
+## [0.6.2]
+
+### Cambiado
+- **Bloqueo de anuncios más difícil de detectar**, siguiendo lo que hace hoy uBlock Origin con YouTube: las funciones que PC Tube sustituye (`JSON.parse`, `fetch`, etc.) ya se hacen pasar por las originales, que es lo que YouTube comprueba; el filtro también se aplica a las respuestas de red en bruto y a las copias «limpias» de `fetch` que YouTube intenta obtener con un iframe oculto.
+- Si aun así YouTube muestra el aviso de que los bloqueadores infringen sus condiciones, PC Tube lo quita (la ventana emergente) o quita la pantalla de error sobre el reproductor, y reanuda el vídeo si se había pausado.
+
 ## [0.6.1]
 
 ### Añadido
