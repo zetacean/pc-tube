@@ -15,6 +15,7 @@ use crate::config;
 use crate::http::{download_to, expected_hash, get_text, http_agent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, VecDeque},
     fs::File,
@@ -177,6 +178,10 @@ pub struct Settings {
     pub to: String,
     pub auto_exit: bool,           // close the manager when idle and its window is hidden
     pub auto_update: bool,         // keep yt-dlp up to date (weekly)
+    pub notify: bool,              // a Windows notification when a download finishes (window out of view)
+    pub retries: u32,              // automatic retries of a failed download (0 = none)
+    pub proxy: String,             // "" or http://host:port, socks5://host:port...
+    pub language: String,          // auto | es | en
 }
 
 impl Default for Settings {
@@ -196,6 +201,10 @@ impl Default for Settings {
             to: "07:00".into(),
             auto_exit: true,
             auto_update: true,
+            notify: true,
+            retries: 2,
+            proxy: String::new(),
+            language: "auto".into(),
         }
     }
 }
@@ -244,6 +253,14 @@ impl Settings {
         if parse_hhmm(&self.to).is_none() {
             self.to = d.to;
         }
+        self.retries = self.retries.min(5);
+        if !["auto", "es", "en"].contains(&self.language.as_str()) {
+            self.language = d.language;
+        }
+        self.proxy = self.proxy.trim().to_string();
+        if !self.proxy.is_empty() && !crate::http::valid_proxy(&self.proxy) {
+            self.proxy.clear();
+        }
         self
     }
 }
@@ -272,7 +289,11 @@ fn load_settings() -> Settings {
 }
 
 fn cell() -> &'static Mutex<Settings> {
-    SETTINGS.get_or_init(|| Mutex::new(load_settings()))
+    SETTINGS.get_or_init(|| {
+        let s = load_settings();
+        let _ = crate::http::set_proxy(&s.proxy);
+        Mutex::new(s)
+    })
 }
 
 pub fn settings() -> Settings {
@@ -298,6 +319,9 @@ pub fn set_settings(patch: &Value) -> Result<Settings, String> {
     if !valid_langs(&next.subs_langs) {
         return Err("idiomas de subtítulos no válidos (ej. es,en)".into());
     }
+    if !next.proxy.trim().is_empty() && !crate::http::valid_proxy(next.proxy.trim()) {
+        return Err("el proxy debe ser como http://host:puerto o socks5://host:puerto".into());
+    }
     if !next.dir.is_empty() {
         let p = Path::new(&next.dir);
         if !p.is_absolute() || next.dir.contains('\0') {
@@ -308,6 +332,7 @@ pub fn set_settings(patch: &Value) -> Result<Settings, String> {
         }
     }
     let next = next.sanitized();
+    let _ = crate::http::set_proxy(&next.proxy);
     *cell().lock().unwrap() = next.clone();
     if !cfg!(test) {
         if let Ok(s) = serde_json::to_string_pretty(&next) {
@@ -425,6 +450,8 @@ struct Ctx {
     label: String,
     pid: Arc<AtomicU32>,
     cancelled: Arc<AtomicBool>,
+    /// Files this download has saved so far (a playlist saves many).
+    files: Arc<AtomicUsize>,
 }
 impl Ctx {
     fn send(&self, mut ev: Value) {
@@ -812,6 +839,8 @@ pub struct Opts {
     pub embed_meta: bool,      // write title/artist/thumbnail into the file (needs ffmpeg)
     pub remove_categories: String, // SponsorBlock categories to cut out, comma separated (needs ffmpeg)
     pub playlist_id: String,   // non-empty: download the whole playlist instead of one video
+    pub channel_url: String,   // non-empty: a channel's videos (a canonical URL, see `parse_link`)
+    pub limit: u32,            // playlist / channel: only the newest N (0 = all)
 }
 
 /// SponsorBlock categories that make sense to cut from a file (highlights are only a point).
@@ -838,12 +867,17 @@ impl Opts {
         self.audio_quality = pick(&self.audio_quality, &["320K", "256K", "192K", "128K"], "320K");
         self.max_height = self.max_height.min(4320);
         // Playlist ids are letters, digits, '-' and '_'. Automatic mixes ("RD…") are endless.
-        let pl = &self.playlist_id;
-        if !(10..=64).contains(&pl.len())
-            || pl.starts_with("RD")
-            || !pl.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
+        if !valid_playlist_id(&self.playlist_id) {
             self.playlist_id.clear();
+        }
+        self.limit = self.limit.min(5000);
+        // A channel URL is only taken in the exact form `parse_link` produces.
+        if !self.channel_url.is_empty() {
+            if parse_link(&self.channel_url) == Some(Link::Channel(self.channel_url.clone())) {
+                self.playlist_id.clear();
+            } else {
+                self.channel_url.clear();
+            }
         }
         if !self.duration.is_finite() || self.duration < 0.0 {
             self.duration = 0.0;
@@ -859,8 +893,122 @@ impl Opts {
     }
 }
 
+fn valid_playlist_id(pl: &str) -> bool {
+    (10..=64).contains(&pl.len())
+        && !pl.starts_with("RD")
+        && pl.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// What a pasted link points at.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Link {
+    Video(String),
+    Playlist(String),
+    /// A channel's tab as a canonical address (https://www.youtube.com/@name/videos).
+    Channel(String),
+}
+
+fn valid_handle(h: &str) -> bool {
+    (3..=31).contains(&h.len()) && h.starts_with('@') && h[1..].bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+fn valid_channel_name(n: &str) -> bool {
+    (1..=50).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// The address of a channel's tab from its URL path segments ("@name", ["@name", "shorts"]...).
+fn channel_link(seg: &[&str]) -> Option<String> {
+    let (who, tab): (String, Option<&str>) = match seg {
+        [h, rest @ ..] if valid_handle(h) && rest.len() <= 1 => ((*h).to_string(), rest.first().copied()),
+        ["channel", id, rest @ ..] if id.len() == 24 && id.starts_with("UC") && valid_channel_name(id) && rest.len() <= 1 => {
+            (format!("channel/{id}"), rest.first().copied())
+        }
+        [kind @ ("c" | "user"), name, rest @ ..] if valid_channel_name(name) && rest.len() <= 1 => {
+            (format!("{kind}/{name}"), rest.first().copied())
+        }
+        _ => return None,
+    };
+    let tab = match tab {
+        None | Some("videos") | Some("featured") => "videos",
+        Some("shorts") => "shorts",
+        Some("streams") => "streams",
+        _ => return None,
+    };
+    Some(format!("https://www.youtube.com/{who}/{tab}"))
+}
+
+/// Recognizes a YouTube address: a video, a playlist or a channel. Anything else (other sites, other
+/// shapes, odd characters) is refused, so only well-formed ids ever reach yt-dlp's command line.
+pub fn parse_link(raw: &str) -> Option<Link> {
+    let t = raw.trim().trim_matches(|c: char| matches!(c, '<' | '>' | '"' | '\'' | ',' | ';' | '(' | ')'));
+    if t.is_empty() || t.len() > 300 || t.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let rest = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
+    let (host, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.to_ascii_lowercase();
+    if !matches!(host.as_str(), "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be") {
+        return None;
+    }
+    let tail = tail.split('#').next().unwrap_or("");
+    let (path, query) = tail.split_once('?').unwrap_or((tail, ""));
+    let q = |key: &str| query.split('&').find_map(|p| p.strip_prefix(key)?.strip_prefix('='));
+    let seg: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if host == "youtu.be" {
+        return seg.first().filter(|id| seg.len() == 1 && valid_video_id(id)).map(|id| Link::Video((*id).to_string()));
+    }
+    match seg.as_slice() {
+        ["watch"] => q("v").filter(|id| valid_video_id(id)).map(|id| Link::Video(id.to_string())),
+        [kind, id] if matches!(*kind, "shorts" | "live" | "embed") && valid_video_id(id) => Some(Link::Video((*id).to_string())),
+        ["playlist"] => q("list").filter(|l| valid_playlist_id(l)).map(|l| Link::Playlist(l.to_string())),
+        other => channel_link(other).map(Link::Channel),
+    }
+}
+
+/// A stable 11-character stand-in for the "video id" of something that is not one video (a
+/// playlist or a channel), used to tell queue items apart.
+fn tag_id(s: &str) -> String {
+    let h = Sha256::digest(s.as_bytes());
+    h.iter().map(|b| format!("{b:02x}")).collect::<String>()[..11].to_string()
+}
+
+/// Queues every YouTube link found in `text` (one per line or separated by spaces) with the options
+/// in `base`. Returns (queued, not recognized).
+pub fn add_links(text: &str, base: &Opts, emit: &Emit) -> (usize, Vec<String>) {
+    let mut seen: Vec<Link> = Vec::new();
+    let mut invalid: Vec<String> = Vec::new();
+    for tok in text.split_whitespace().take(200) {
+        match parse_link(tok) {
+            Some(l) if seen.contains(&l) => {}
+            Some(l) => seen.push(l),
+            None => invalid.push(tok.chars().take(80).collect()),
+        }
+    }
+    let mut added = 0;
+    for l in seen {
+        let mut o = base.clone();
+        o.playlist_id.clear();
+        o.channel_url.clear();
+        let (id, label) = match l {
+            Link::Video(id) => (id.clone(), format!("https://www.youtube.com/watch?v={id}")),
+            Link::Playlist(list) => {
+                o.playlist_id = list.clone();
+                (tag_id(&list), format!("Lista {list}"))
+            }
+            Link::Channel(url) => {
+                o.channel_url = url.clone();
+                let label = url.trim_start_matches("https://www.youtube.com/").to_string();
+                (tag_id(&url), format!("Canal {label}"))
+            }
+        };
+        if enqueue(id, o, label, 0, emit.clone()) {
+            added += 1;
+        }
+    }
+    (added, invalid)
+}
+
 fn build_args(video_id: &str, o: &Opts, ffmpeg: (bool, Option<PathBuf>), s: &Settings) -> Vec<String> {
-    let playlist = !o.playlist_id.is_empty();
+    let playlist = !o.playlist_id.is_empty() || !o.channel_url.is_empty();
     // File names come from the manager's settings (by default one folder per playlist, files
     // numbered in playlist order). They were checked when saved; the default is the safety net.
     let template = render_template(if playlist { &s.playlist_template } else { &s.name_template })
@@ -892,6 +1040,12 @@ fn build_args(video_id: &str, o: &Opts, ffmpeg: (bool, Option<PathBuf>), s: &Set
     .collect();
     if playlist {
         a.push("--ignore-errors".into()); // skip private/deleted entries instead of stopping
+        if o.limit > 0 {
+            a.extend(["--playlist-end".into(), o.limit.to_string()]);
+        }
+    }
+    if !s.proxy.is_empty() {
+        a.extend(["--proxy".into(), s.proxy.clone()]);
     }
     a.push("-P".into());
     a.push(download_dir().to_string_lossy().into_owned());
@@ -982,7 +1136,9 @@ fn build_args(video_id: &str, o: &Opts, ffmpeg: (bool, Option<PathBuf>), s: &Set
     };
     a.extend(extra);
     a.push("--".into());
-    if playlist {
+    if !o.channel_url.is_empty() {
+        a.push(o.channel_url.clone());
+    } else if playlist {
         a.push(format!("https://www.youtube.com/playlist?list={}", o.playlist_id));
     } else {
         a.push(format!("https://www.youtube.com/watch?v={video_id}"));
@@ -1042,6 +1198,7 @@ fn streams_size(final_path: &Path) -> u64 {
 fn record_file(ctx: &Ctx, o: &Opts, path: &str, title: Option<&str>) {
     let title = title.filter(|t| !t.is_empty()).unwrap_or(&ctx.label).to_string();
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
+    ctx.files.fetch_add(1, Ordering::SeqCst);
     history_add(HistEntry {
         ok: true,
         title: title.clone(),
@@ -1274,6 +1431,12 @@ pub struct QueueItem {
     /// "Iniciar ahora": starts even outside the schedule.
     #[serde(default)]
     pub force: bool,
+    /// How many times it already failed and was tried again (see `Settings::retries`).
+    #[serde(default)]
+    pub attempt: u32,
+    /// Waiting to be retried: not before this moment (ms since 1970).
+    #[serde(default)]
+    pub not_before: u64,
 }
 
 fn queue_path() -> PathBuf {
@@ -1329,7 +1492,7 @@ pub fn queue_snapshot() -> Value {
         .queue
         .iter()
         .map(|i| {
-            json!({ "qid": i.qid, "videoId": i.video_id, "label": i.label, "opts": i.opts, "paused": i.paused, "force": i.force })
+            json!({ "qid": i.qid, "videoId": i.video_id, "label": i.label, "opts": i.opts, "paused": i.paused, "force": i.force, "attempt": i.attempt, "retryAt": i.not_before })
         })
         .collect();
     json!({
@@ -1364,6 +1527,8 @@ pub fn restore_queue() -> usize {
         i.label.truncate(200);
         i.paused = true;
         i.force = false;
+        i.attempt = 0;
+        i.not_before = 0;
         NEXT_QID.fetch_max(i.qid + 1, Ordering::SeqCst);
         st.queue.push_back(i);
     }
@@ -1372,15 +1537,15 @@ pub fn restore_queue() -> usize {
 
 /// Queues a download and starts as many as the limit allows. `qid` is chosen by the caller so that
 /// it can follow the item (0 = pick one).
-pub fn enqueue(video_id: String, opts: Opts, label: String, qid: u64, emit: Emit) {
+pub fn enqueue(video_id: String, opts: Opts, label: String, qid: u64, emit: Emit) -> bool {
     if !valid_video_id(&video_id) {
         status(&emit, "No se reconoció el vídeo");
-        return;
+        return false;
     }
     let qid = if qid == 0 { NEXT_QID.fetch_add(1, Ordering::SeqCst) } else { qid };
     NEXT_QID.fetch_max(qid.saturating_add(1), Ordering::SeqCst);
     let label: String = label.chars().filter(|c| !c.is_control()).take(200).collect();
-    let item = QueueItem { qid, video_id, label, opts: opts.sanitized(), paused: false, force: false };
+    let item = QueueItem { qid, video_id, label, opts: opts.sanitized(), paused: false, force: false, attempt: 0, not_before: 0 };
     {
         let mut st = STATE.lock().unwrap();
         // The same thing twice would write the same files at once.
@@ -1390,11 +1555,30 @@ pub fn enqueue(video_id: String, opts: Opts, label: String, qid: u64, emit: Emit
         if dup {
             drop(st);
             status(&emit, "Ya está en la cola");
-            return;
+            return false;
         }
         st.queue.push_back(item);
     }
     pump(&emit);
+    true
+}
+
+/// Is it worth trying again? Not when the video itself is the problem.
+fn retryable(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    ![
+        "private video", "video unavailable", "this video is not available", "has been removed", "copyright",
+        "members-only", "members only", "sign in to confirm", "age-restricted", "age restricted",
+        "not made this video available", "live event will begin", "premieres in", "no se pudo ejecutar",
+        "no se reconoció", "terminated", "account associated",
+    ]
+    .iter()
+    .any(|k| m.contains(k))
+}
+
+/// Seconds to wait before the next try: 30, 60, 90... (none in tests).
+fn retry_wait_secs(attempt: u32) -> u64 {
+    if cfg!(test) { 0 } else { 30 * (attempt as u64 + 1) }
 }
 
 /// Starts waiting downloads while there is room under the limit (and the schedule allows it).
@@ -1406,12 +1590,13 @@ pub fn pump(emit: &Emit) {
     loop {
         let limit = settings().parallel as usize;
         let open = schedule_open();
+        let now = now_ms();
         let started = {
             let mut st = STATE.lock().unwrap();
             let next = if st.active.len() >= limit || PAUSED_ALL.load(Ordering::SeqCst) {
                 None
             } else {
-                st.queue.iter().position(|i| !i.paused && (open || i.force))
+                st.queue.iter().position(|i| !i.paused && i.not_before <= now && (open || i.force))
             };
             next.and_then(|ix| st.queue.remove(ix)).map(|item| {
                 let pid = Arc::new(AtomicU32::new(0));
@@ -1434,6 +1619,7 @@ pub fn pump(emit: &Emit) {
             label: item.label.clone(),
             pid,
             cancelled,
+            files: Arc::new(AtomicUsize::new(0)),
         };
         ctx.send(json!({ "kind": "start", "label": item.label, "videoId": item.video_id, "opts": item.opts }));
         log(&format!("empieza: {} ({})", item.label, item.video_id));
@@ -1457,12 +1643,29 @@ pub fn pump(emit: &Emit) {
             match result {
                 Ok(file) => {
                     log(&format!("terminada: {}", item.label));
-                    ctx.send(json!({ "kind": "done", "file": file }));
+                    ctx.send(json!({
+                        "kind": "done", "file": file, "title": item.label, "files": ctx.files.load(Ordering::SeqCst),
+                    }));
                 }
                 Err(e) if e == "cancelada" && paused => ctx.send(json!({ "kind": "paused" })),
                 Err(e) if e == "cancelada" => {
                     log(&format!("cancelada: {}", item.label));
                     ctx.send(json!({ "kind": "cancelled" }));
+                }
+                Err(e) if item.attempt < settings().retries && retryable(&e) => {
+                    // A hiccup (network, YouTube): try again a little later, as many times as allowed.
+                    let secs = retry_wait_secs(item.attempt);
+                    log(&format!("error en «{}»: {e}; reintento {} en {secs} s", item.label, item.attempt + 1));
+                    let mut again = item.clone();
+                    again.attempt += 1;
+                    again.not_before = now_ms() + secs * 1000;
+                    STATE.lock().unwrap().queue.push_front(again);
+                    ctx.send(json!({ "kind": "retry", "attempt": item.attempt + 1, "of": settings().retries, "secs": secs, "msg": e }));
+                    let later = emit.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(secs));
+                        pump(&later);
+                    });
                 }
                 Err(e) => {
                     log(&format!("error en «{}»: {e}", item.label));
@@ -1734,6 +1937,7 @@ mod tests {
             remove_categories: "sponsor,selfpromo".into(),
             duration: 100.0,
             playlist_id: String::new(),
+            ..Default::default()
         }
         .sanitized()
     }
@@ -1837,6 +2041,8 @@ mod tests {
             opts: Opts { mode: "audio".into(), audio_format: "mp3".into(), playlist_id: "PLabcdefghijk".into(), ..Default::default() },
             paused: true,
             force: false,
+            attempt: 0,
+            not_before: 0,
         };
         let text = serde_json::to_string(&vec![item]).unwrap();
         let back: Vec<QueueItem> = serde_json::from_str(&text).unwrap();
@@ -2016,6 +2222,119 @@ mod tests {
         assert_eq!(active_count(), 0);
         assert!(STATE.lock().unwrap().queue.is_empty());
         *JOB_HOOK.lock().unwrap() = None;
+        set_limit(2);
+    }
+
+    #[test]
+    fn pasted_links_are_recognized_and_anything_else_refused() {
+        let v = |id: &str| Some(Link::Video(id.to_string()));
+        assert_eq!(parse_link("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), v("dQw4w9WgXcQ"));
+        assert_eq!(parse_link("youtube.com/watch?feature=share&v=dQw4w9WgXcQ&t=10"), v("dQw4w9WgXcQ"));
+        assert_eq!(parse_link("https://youtu.be/dQw4w9WgXcQ?si=abc"), v("dQw4w9WgXcQ"));
+        assert_eq!(parse_link("https://www.youtube.com/shorts/dQw4w9WgXcQ"), v("dQw4w9WgXcQ"));
+        assert_eq!(parse_link("<https://m.youtube.com/watch?v=dQw4w9WgXcQ>,"), v("dQw4w9WgXcQ"));
+        assert_eq!(
+            parse_link("https://www.youtube.com/playlist?list=PLabcdefghijk-_123"),
+            Some(Link::Playlist("PLabcdefghijk-_123".into()))
+        );
+        let ch = |u: &str| Some(Link::Channel(u.to_string()));
+        assert_eq!(parse_link("https://www.youtube.com/@LofiGirl"), ch("https://www.youtube.com/@LofiGirl/videos"));
+        assert_eq!(parse_link("youtube.com/@LofiGirl/shorts"), ch("https://www.youtube.com/@LofiGirl/shorts"));
+        assert_eq!(parse_link("https://www.youtube.com/channel/UCSJ4gkVC6NrvII8umztf0Ow"), ch("https://www.youtube.com/channel/UCSJ4gkVC6NrvII8umztf0Ow/videos"));
+        assert_eq!(parse_link("https://www.youtube.com/c/LofiGirl/streams"), ch("https://www.youtube.com/c/LofiGirl/streams"));
+        for bad in [
+            "", "hola", "https://evil.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=short", "https://www.youtube.com/watch?v=dQw4w9WgXcQ%20--exec",
+            "https://www.youtube.com/playlist?list=RDabcdefghijk", "https://www.youtube.com/playlist?list=x",
+            "https://www.youtube.com/@a", "https://www.youtube.com/@LofiGirl/playlists", "https://www.youtube.com/@Lofi Girl",
+            "https://www.youtube.com/channel/UCshort", "https://www.youtube.com/feed/subscriptions",
+            "https://user@www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ/extra",
+        ] {
+            assert_eq!(parse_link(bad), None, "{bad:?}");
+        }
+        // a channel URL only reaches the command line in the exact canonical form
+        let ok = Opts { channel_url: "https://www.youtube.com/@LofiGirl/videos".into(), limit: 99999, ..Default::default() }.sanitized();
+        assert_eq!((ok.channel_url.as_str(), ok.limit), ("https://www.youtube.com/@LofiGirl/videos", 5000));
+        let bad = Opts { channel_url: "https://www.youtube.com/@LofiGirl/videos --exec calc".into(), ..Default::default() }.sanitized();
+        assert!(bad.channel_url.is_empty());
+        let args = build_args("aaaaaaaaaaa", &Opts { limit: 10, ..ok }, (true, None), &Settings { proxy: "socks5://127.0.0.1:1080".into(), ..Default::default() });
+        assert_eq!(value_of(&args, "--playlist-end"), Some("10"));
+        assert_eq!(value_of(&args, "--proxy"), Some("socks5://127.0.0.1:1080"));
+        assert!(has(&args, "--yes-playlist"));
+        assert_eq!(args.last().map(String::as_str), Some("https://www.youtube.com/@LofiGirl/videos"));
+    }
+
+    #[test]
+    fn links_in_a_pasted_text_are_queued_once_each() {
+        let _g = QUEUE_TEST.lock().unwrap();
+        *JOB_HOOK.lock().unwrap() = Some(pause_job); // runs until cancelled: the queue stays inspectable
+        set_limit(1);
+        let emit: Emit = Arc::new(|_: Value| {});
+        let text = "https://youtu.be/aaaaaaaaaa1 https://www.youtube.com/watch?v=aaaaaaaaaa1\nhttps://www.youtube.com/@LofiGirl\nno-es-un-enlace https://www.youtube.com/playlist?list=PLabcdefghijk1";
+        let (added, invalid) = add_links(text, &Opts::default(), &emit);
+        assert_eq!(added, 3, "the repeated video counts once");
+        assert_eq!(invalid, vec!["no-es-un-enlace".to_string()]);
+        let total = {
+            let st = STATE.lock().unwrap();
+            st.active.len() + st.queue.len()
+        };
+        assert_eq!(total, 3);
+        clear_queue(&emit);
+        let t = Instant::now();
+        while active_count() > 0 && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        *JOB_HOOK.lock().unwrap() = None;
+        set_limit(2);
+    }
+
+    static FLAKY_CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn flaky_job(_: &Ctx) -> Result<Option<String>, String> {
+        if FLAKY_CALLS.fetch_add(1, Ordering::SeqCst) < 2 {
+            Err("HTTP Error 503: Service Unavailable".into())
+        } else {
+            Ok(None)
+        }
+    }
+    fn private_job(_: &Ctx) -> Result<Option<String>, String> {
+        FLAKY_CALLS.fetch_add(1, Ordering::SeqCst);
+        Err("ERROR: Private video. Sign in if you've been granted access".into())
+    }
+
+    #[test]
+    fn a_failed_download_is_retried_unless_the_video_itself_is_the_problem() {
+        let _g = QUEUE_TEST.lock().unwrap();
+        let emit: Emit = Arc::new(|_: Value| {});
+        set_limit(1);
+        cell().lock().unwrap().retries = 2;
+        // fails twice, works the third time
+        FLAKY_CALLS.store(0, Ordering::SeqCst);
+        *JOB_HOOK.lock().unwrap() = Some(flaky_job);
+        enqueue("rrrrrrrrrr1".into(), Opts::default(), "flaky".into(), 0, emit.clone());
+        let t = Instant::now();
+        while FLAKY_CALLS.load(Ordering::SeqCst) < 3 && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(FLAKY_CALLS.load(Ordering::SeqCst), 3, "two retries after the first failure");
+        assert_eq!(active_count(), 0);
+        assert!(STATE.lock().unwrap().queue.is_empty());
+        // a private video is not worth retrying
+        FLAKY_CALLS.store(0, Ordering::SeqCst);
+        *JOB_HOOK.lock().unwrap() = Some(private_job);
+        enqueue("rrrrrrrrrr2".into(), Opts::default(), "private".into(), 0, emit.clone());
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(FLAKY_CALLS.load(Ordering::SeqCst), 1);
+        assert!(retryable("HTTP Error 429: Too Many Requests") && !retryable("Video unavailable"));
+        // retries off: one try
+        cell().lock().unwrap().retries = 0;
+        FLAKY_CALLS.store(0, Ordering::SeqCst);
+        *JOB_HOOK.lock().unwrap() = Some(flaky_job);
+        enqueue("rrrrrrrrrr3".into(), Opts::default(), "once".into(), 0, emit.clone());
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(FLAKY_CALLS.load(Ordering::SeqCst), 1);
+        *JOB_HOOK.lock().unwrap() = None;
+        cell().lock().unwrap().retries = 2;
         set_limit(2);
     }
 }

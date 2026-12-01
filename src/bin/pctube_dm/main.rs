@@ -34,9 +34,38 @@ use wry::WebViewBuilder;
 const TITLE: &str = "PC Tube Descargas";
 const ICON_RGBA: &[u8] = include_bytes!("../../../assets/icon-64.rgba");
 const PAGE: &str = include_str!("../../../assets/dm/index.html");
+/// Interface language (Spanish -> English), shared with PC Tube's scripts.
+const I18N: &str = include_str!("../../../scripts/i18n.js");
 
 /// Is the window in view? (The idle timer only closes the manager when it is not.)
 static VISIBLE: AtomicBool = AtomicBool::new(false);
+/// Is it the window the user is working in? ("download finished" is only announced when it is not.)
+static FOCUSED: AtomicBool = AtomicBool::new(false);
+
+/// A finished download: a Windows notification, unless the user is looking at the manager.
+fn announce(ev: &Value) {
+    if FOCUSED.load(Ordering::SeqCst) || !engine::settings().notify {
+        return;
+    }
+    let (Some(file), files) = (ev["file"].as_str().filter(|f| !f.is_empty()), ev["files"].as_u64().unwrap_or(1)) else {
+        return;
+    };
+    let file = std::path::PathBuf::from(file);
+    let name = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let body = if files > 1 {
+        let word = if pc_tube::i18n::is_en(&engine::settings().language) { "files" } else { "archivos" };
+        format!("{files} {word} · {}", file.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+    } else {
+        name
+    };
+    std::thread::spawn(move || {
+        let en = pc_tube::i18n::is_en(&engine::settings().language);
+        let (title, open) = (pc_tube::i18n::t(en, "Descarga completa"), pc_tube::i18n::t(en, "Abrir la carpeta"));
+        if let Err(e) = pc_tube::toast::show_done(title, &body, &file, open) {
+            engine::log(&format!("no se pudo mostrar la notificación: {e}"));
+        }
+    });
+}
 
 enum Ev {
     /// Script to run in the window.
@@ -105,6 +134,7 @@ fn send(proxy: &Proxy, ev: Ev) {
 
 /// "2 en curso · 3 en cola" for the tray tooltip.
 fn summary() -> (String, bool) {
+    let en = pc_tube::i18n::is_en(&engine::settings().language);
     let q = engine::queue_snapshot();
     let running = q["active"].as_array().map_or(0, Vec::len);
     let waiting = q["items"].as_array().map_or(0, Vec::len);
@@ -112,7 +142,7 @@ fn summary() -> (String, bool) {
     let text = if running + waiting == 0 {
         TITLE.to_string()
     } else {
-        format!("{TITLE} — {running} en curso · {waiting} en cola")
+        if en { format!("{TITLE} — {running} in progress · {waiting} queued") } else { format!("{TITLE} — {running} en curso · {waiting} en cola") }
     };
     (text, paused_all)
 }
@@ -134,7 +164,12 @@ fn main() {
     let hooks = {
         let (p_events, p_ui) = (proxy.clone(), proxy.clone());
         dmserver::Hooks {
-            on_event: Box::new(move |ev: &Value| send(&p_events, Ev::Eval(format!("window.dm&&window.dm._event({ev})")))),
+            on_event: Box::new(move |ev: &Value| {
+                if ev["kind"] == "done" {
+                    announce(ev);
+                }
+                send(&p_events, Ev::Eval(format!("window.dm&&window.dm._event({ev})")));
+            }),
             ui_cmd: Box::new(move |cmd, _args, reply| match cmd {
                 "show" => {
                     send(&p_ui, Ev::Show);
@@ -195,7 +230,7 @@ fn main() {
 
     let ipc_proxy = proxy.clone();
     let webview = builder
-        .with_html(PAGE)
+        .with_html(PAGE.replace("/*I18N*/", I18N))
         .with_ipc_handler(move |req| {
             // {id, cmd, ...args}: the same shape PC Tube sends over the socket
             let Ok(msg) = serde_json::from_str::<Value>(req.body()) else { return };
@@ -230,12 +265,13 @@ fn main() {
     };
 
     // Tray icon: left click opens the window, right click the menu.
-    let pause_item = MenuItem::new("Pausar todo", true, None);
+    let en = pc_tube::i18n::is_en(&engine::settings().language);
+    let pause_item = MenuItem::new(pc_tube::i18n::t(en, "Pausar todo"), true, None);
     let tray = (|| -> Result<_, String> {
         let icon = tray_icon::Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).map_err(|e| e.to_string())?;
-        let open = MenuItem::new("Abrir el gestor", true, None);
-        let folder = MenuItem::new("Abrir la carpeta de descargas", true, None);
-        let quit = MenuItem::new("Salir", true, None);
+        let open = MenuItem::new(pc_tube::i18n::t(en, "Abrir el gestor"), true, None);
+        let folder = MenuItem::new(pc_tube::i18n::t(en, "Abrir la carpeta de descargas"), true, None);
+        let quit = MenuItem::new(pc_tube::i18n::t(en, "Salir"), true, None);
         let menu = Menu::new();
         menu.append_items(&[&open, &pause_item, &folder, &PredefinedMenuItem::separator(), &quit])
             .map_err(|e| e.to_string())?;
@@ -333,7 +369,8 @@ fn main() {
                 if let Some(t) = &tray {
                     let _ = t.set_tooltip(Some(text));
                 }
-                pause_item.set_text(if paused_all { "Reanudar todo" } else { "Pausar todo" });
+                let en = pc_tube::i18n::is_en(&engine::settings().language);
+                pause_item.set_text(pc_tube::i18n::t(en, if paused_all { "Reanudar todo" } else { "Pausar todo" }));
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 if tray.is_some() {
@@ -346,6 +383,7 @@ fn main() {
             Event::MainEventsCleared => {
                 let visible = window.is_visible() && !window.is_minimized();
                 VISIBLE.store(visible, Ordering::SeqCst);
+                FOCUSED.store(visible && window.is_focused(), Ordering::SeqCst);
                 if !visible != low_memory {
                     low_memory = !visible;
                     let level = if low_memory { wry::MemoryUsageLevel::Low } else { wry::MemoryUsageLevel::Normal };

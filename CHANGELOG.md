@@ -3,6 +3,18 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Las notas de cada versión
 se publican tal cual en su *release* de GitHub (el workflow toma la sección de la versión).
 
+## [0.7.0]
+
+### Añadido
+- **Aviso al terminar una descarga** (gestor de descargas): notificación de Windows cuando termina una y no estás mirando el gestor; al pulsarla se abre el archivo, y tiene un botón para abrir la carpeta. Se puede apagar en los ajustes del gestor.
+- **Pegar enlaces en el gestor**: vídeos, listas de reproducción y canales de YouTube, uno por línea (también con `Ctrl+V` en la ventana). Con un canal se baja todo o solo los 10, 25, 50 o 100 últimos vídeos. Reconoce `youtube.com`, `youtu.be`, Shorts, directos y los enlaces `@usuario`, `/channel/`, `/c/` y `/user/`; lo que no entiende se avisa y no se descarga.
+- **Reintento automático** de las descargas que fallan por un problema de red o de YouTube (hasta 5 veces, esperando 30 s, 60 s…); no se reintenta si el vídeo es privado, eliminado o no está disponible. Configurable en el gestor.
+- **Modo concentración** (`Alt+F`, o en Ajustes → Apariencia): esconde de golpe las recomendaciones del Inicio, los vídeos sugeridos, los comentarios, los Shorts, la barra de categorías y las tarjetas de final.
+- **Diagnóstico** (Ajustes → Diagnóstico): versión y WebView2, contadores del bloqueo de anuncios, una **autoprueba** de cada protección, estado del gestor de descargas y un informe que se copia con un botón.
+- **Idioma de la interfaz**: español o inglés (Ajustes → General; «Automático» sigue el idioma de Windows). Afecta a los ajustes, avisos, la cola, el gestor de descargas y los menús de la bandeja.
+- **Proxy** (Ajustes → General, y en el gestor): `http://`, `https://`, `socks4://` o `socks5://`. Lo usan las consultas de PC Tube, el gestor y yt-dlp; la página de YouTube lo usa al reiniciar PC Tube.
+- **Pruebas de los scripts de la página** (`node --test tests/js`): el bloqueo de anuncios, los temas, el idioma y los atajos se prueban contra un navegador simulado, y el CI las ejecuta.
+
 ## [0.6.2]
 
 ### Añadido

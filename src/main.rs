@@ -48,6 +48,7 @@ fn init_script() -> String {
     [
         include_str!("../scripts/loader.js"), // first: the veil must appear before anything else
         include_str!("../scripts/bootstrap.js"),
+        include_str!("../scripts/i18n.js"),
         include_str!("../scripts/keys.js"),
         include_str!("../scripts/adblock.js"),
         include_str!("../scripts/sponsorblock.js"),
@@ -98,6 +99,9 @@ fn main() {
     }
 
     let cfg: ipc::Config = Arc::new(Mutex::new(config::load()));
+    // The proxy of the settings, for PC Tube's own requests (and for the page, see below).
+    let proxy_url = cfg.lock().unwrap()["proxyUrl"].as_str().unwrap_or("").trim().to_string();
+    let _ = pc_tube::http::set_proxy(&proxy_url);
 
     let event_loop = EventLoopBuilder::<ipc::Out>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -149,21 +153,28 @@ fn main() {
     let ipc_proxy = proxy.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut web_context);
 
-    // Debug builds only: set PCTUBE_DEBUG_PORT=9222 to inspect the page over CDP
-    // (http://127.0.0.1:9222/json). wry overrides WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
-    // so the flag has to be passed here (keeping wry's default features flag).
-    #[cfg(debug_assertions)]
+    // WebView2 flags. wry overrides WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, so they are passed here
+    // (keeping wry's default features flag). Debug builds started with PCTUBE_DEBUG_PORT also open the
+    // page for inspection over CDP (http://127.0.0.1:<port>/json); PCTUBE_BROWSER_ARGS (tests only)
+    // replaces the defaults.
     let builder = {
         use wry::WebViewBuilderExtWindows;
-        match std::env::var("PCTUBE_DEBUG_PORT") {
-            Ok(port) => builder.with_additional_browser_args(format!(
-                // PCTUBE_BROWSER_ARGS (tests only): try other WebView2 flags, e.g. for memory
-                "{} --remote-debugging-port={port}",
-                std::env::var("PCTUBE_BROWSER_ARGS")
-                    .unwrap_or_else(|_| "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".into())
-            )),
-            Err(_) => builder,
+        let mut args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+        #[cfg(debug_assertions)]
+        if let Ok(a) = std::env::var("PCTUBE_BROWSER_ARGS") {
+            args = a;
         }
+        // Chromium takes the proxy without credentials; the user:password part is left out.
+        if !proxy_url.is_empty() && pc_tube::http::valid_proxy(&proxy_url) {
+            let (scheme, rest) = proxy_url.split_once("://").unwrap_or(("http", &proxy_url));
+            let host = rest.rsplit('@').next().unwrap_or(rest);
+            args.push_str(&format!(" --proxy-server={scheme}://{host}"));
+        }
+        #[cfg(debug_assertions)]
+        if let Ok(port) = std::env::var("PCTUBE_DEBUG_PORT") {
+            args.push_str(&format!(" --remote-debugging-port={port}"));
+        }
+        builder.with_additional_browser_args(args)
     };
 
     let webview = builder
@@ -192,7 +203,7 @@ fn main() {
     };
 
     // Tray icon (None if the shell refuses it; then the close button always quits).
-    let tray = match tray::Tray::new(proxy.clone()) {
+    let tray = match tray::Tray::new(proxy.clone(), cfg.lock().unwrap()["uiLanguage"].as_str().unwrap_or("auto")) {
         Ok(t) => Some(t),
         Err(e) => {
             eprintln!("No se pudo crear el icono de la bandeja: {e}");

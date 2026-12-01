@@ -101,6 +101,7 @@
     host = document.createElement('div');
     host.id = 'pctube-dlqueue';
     root = host.attachShadow({ mode: 'open' });
+    if (window.pctube.i18n) window.pctube.i18n.watch(root);
     var st = document.createElement('style');
     st.textContent = CSS;
     root.appendChild(st);

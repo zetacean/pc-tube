@@ -15,17 +15,20 @@ pub struct Tray {
     icon: TrayIcon,
     now: MenuItem,
     play: MenuItem,
+    en: bool,
 }
 
 impl Tray {
-    pub fn new(proxy: EventLoopProxy<Out>) -> Result<Self, String> {
+    pub fn new(proxy: EventLoopProxy<Out>, language: &str) -> Result<Self, String> {
+        let en = pc_tube::i18n::is_en(language);
+        let tr = |es: &'static str| pc_tube::i18n::t(en, es);
         let icon = Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).map_err(|e| e.to_string())?;
 
-        let now = MenuItem::new(IDLE, false, None);
-        let play = MenuItem::new("Reproducir / Pausar", true, None);
-        let next = MenuItem::new("Siguiente", true, None);
-        let show = MenuItem::new("Mostrar PC Tube", true, None);
-        let quit = MenuItem::new("Cerrar", true, None);
+        let now = MenuItem::new(tr(IDLE), false, None);
+        let play = MenuItem::new(tr("Reproducir / Pausar"), true, None);
+        let next = MenuItem::new(tr("Siguiente"), true, None);
+        let show = MenuItem::new(tr("Mostrar PC Tube"), true, None);
+        let quit = MenuItem::new(tr("Cerrar"), true, None);
 
         let menu = Menu::new();
         menu.append_items(&[
@@ -84,7 +87,7 @@ impl Tray {
             .build()
             .map_err(|e| e.to_string())?;
 
-        Ok(Self { icon, now, play })
+        Ok(Self { icon, now, play, en })
     }
 
     /// Reflects what the page is playing. Empty title = nothing playing.
@@ -94,13 +97,14 @@ impl Tray {
         } else {
             title.to_string()
         };
+        let tr = |es: &'static str| pc_tube::i18n::t(self.en, es);
         if title.is_empty() {
-            self.now.set_text(IDLE);
-            self.play.set_text("Reproducir / Pausar");
+            self.now.set_text(tr(IDLE));
+            self.play.set_text(tr("Reproducir / Pausar"));
             let _ = self.icon.set_tooltip(Some("PC Tube"));
         } else {
             self.now.set_text(&short);
-            self.play.set_text(if paused { "Reproducir" } else { "Pausar" });
+            self.play.set_text(if paused { tr("Reproducir") } else { tr("Pausar") });
             let tip = format!("PC Tube — {short}");
             let _ = self.icon.set_tooltip(Some(tip));
         }

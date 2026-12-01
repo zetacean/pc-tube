@@ -155,11 +155,41 @@ pub fn handle(body: &str, cfg: &Config, emit: impl Fn(Out) + Send + 'static) {
         "getConfig" => respond(m.id, true, cfg.lock().unwrap().clone()),
         "setConfig" => {
             if let Some(key) = m.key {
+                // The proxy is used from now on by PC Tube's own requests, and handed to the download
+                // manager if it is open (the page of YouTube needs a restart: it is a browser flag).
+                if key == "uiLanguage" {
+                    manager_cmd("setSettings", json!({ "language": m.value.as_ref().and_then(Value::as_str).unwrap_or("auto") }));
+                }
+                if key == "proxyUrl" {
+                    let url = m.value.as_ref().and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if pc_tube::http::set_proxy(&url).is_ok() {
+                        manager_cmd("setSettings", json!({ "proxy": url }));
+                    }
+                }
                 let mut c = cfg.lock().unwrap();
                 c[key] = m.value.unwrap_or(Value::Null);
                 config::save(&c);
             }
             respond(m.id, true, Value::Null);
+        }
+        "diagInfo" => {
+            std::thread::spawn(move || {
+                let manager = dm::try_call("ping", json!({})).ok().map(|p| {
+                    let st = dm::try_call("state", json!({})).unwrap_or(Value::Null);
+                    let q = &st["queue"];
+                    json!({
+                        "version": p["version"], "ytdlp": st["ytdlp"]["installed"], "ffmpeg": st["ffmpeg"]["installed"],
+                        "dir": st["dir"], "running": q["active"].as_array().map_or(0, Vec::len), "waiting": q["items"].as_array().map_or(0, Vec::len),
+                    })
+                });
+                respond(m.id, true, json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "webview2": wry::webview_version().ok(),
+                    "installed": crate::update::is_installed_copy(),
+                    "dataDir": config::data_dir().to_string_lossy(),
+                    "manager": manager,
+                }));
+            });
         }
         "fetch" => {
             let url = m.url.unwrap_or_default();

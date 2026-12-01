@@ -86,6 +86,22 @@
     return h('div', { class: 'row col' }, [label(title, desc), ta]);
   }
 
+  // A one-line text setting, saved when you leave the box. `check(value)` may return a message to refuse it.
+  function textline(key, title, desc, placeholder, check) {
+    var input = h('input', { type: 'text', spellcheck: 'false', placeholder: placeholder || '', class: 'mono', style: 'width:100%;box-sizing:border-box' });
+    input.value = C.get(key) || '';
+    var msg = h('div', { class: 'd warn' });
+    function save() {
+      var v = input.value.trim();
+      var bad = v && check ? check(v) : '';
+      msg.textContent = bad || '';
+      if (!bad && v !== (C.get(key) || '')) C.set(key, v);
+    }
+    input.addEventListener('change', save);
+    input.addEventListener('blur', save);
+    return h('div', { class: 'row col' }, [label(title, desc), input, msg]);
+  }
+
   function action(title, desc, buttonText, onclick) {
     return h('div', { class: 'row' }, [label(title, desc), h('button', { class: 'btn', type: 'button', onclick: onclick }, buttonText)]);
   }
@@ -310,6 +326,7 @@
         { value: 6, label: '6' }, { value: 7, label: '7' }
       ], true),
       h('div', { class: 'sub' }, 'Mostrar u ocultar'),
+      toggle('focusMode', 'Modo concentración (Alt + F)', 'Esconde de golpe lo que distrae: las recomendaciones del Inicio, los vídeos sugeridos, los comentarios, los Shorts, la barra de categorías y las tarjetas al final del vídeo. Quedan la búsqueda y el vídeo.'),
       toggle('uiHideChips', 'Barra de categorías', 'Quita la fila de «Todos, Música, Juegos…» de arriba.'),
       toggle('uiHideRelated', 'Vídeos sugeridos junto al vídeo', 'Quita la columna de recomendaciones al ver un vídeo.'),
       toggle('uiHideComments', 'Comentarios', 'Quita los comentarios bajo el vídeo.'),
@@ -334,6 +351,71 @@
     else holder.appendChild(action('Editor de CSS', 'Para quien quiera escribir sus propios estilos.', 'Mostrar editor', showEditor));
     nodes.push(holder);
     return nodes;
+  }
+
+  // ---------- Diagnostics ----------
+  // What PC Tube is doing, in one place: the ad blocker's counters and self-test, the download
+  // manager, versions. "Copiar informe" puts it all in the clipboard for a bug report.
+  function diagSection() {
+    var box = h('div', {});
+    var lines = [];   // the plain-text report
+    function line(t) { lines.push(t); }
+    function row(title, text, state) {
+      return h('div', { class: 'row nb' }, [h('div', { class: 'lbl grow' }, [h('div', { class: 't' }, title), h('div', { class: 'd' + (state === 'bad' ? ' err' : state === 'ok' ? ' ok' : '') }, text)])]);
+    }
+    function fill(info) {
+      clear(box);
+      lines = [];
+      var ab = window.pctube.adblock || { pruned: 0, scrubbed: 0, popups: 0, frames: 0 };
+      var dm = info.manager;
+      line('PC Tube ' + info.version + (info.installed ? ' (instalada)' : ' (portátil)') + ' · WebView2 ' + (info.webview2 || '?'));
+      line('Datos: ' + info.dataDir);
+      line('Bloqueo de anuncios: ' + (C.get('enableAdBlock') !== false ? 'activado' : 'desactivado') + ' · anuncios quitados ' + ab.pruned +
+        ', respuestas limpiadas ' + ab.scrubbed + ', avisos quitados ' + ab.popups + ', iframes protegidos ' + ab.frames);
+      line('Gestor de descargas: ' + (dm ? 'abierto, versión ' + dm.version + ' · yt-dlp ' + (dm.ytdlp ? 'sí' : 'no') + ' · ffmpeg ' + (dm.ffmpeg ? 'sí' : 'no') + ' · carpeta ' + dm.dir : 'no está abierto'));
+      line('Proxy: ' + (C.get('proxyUrl') || 'ninguno') + ' · idioma: ' + (C.get('uiLanguage') || 'auto') + ' · modo concentración: ' + (C.get('focusMode') ? 'sí' : 'no'));
+      box.appendChild(h('div', { class: 'sub' }, 'PC Tube'));
+      box.appendChild(h('div', { class: 'card' }, [
+        row('Versión', info.version + (info.installed ? ' · instalada' : ' · portátil') + ' · WebView2 ' + (info.webview2 || 'no disponible')),
+        row('Carpeta de datos', info.dataDir)
+      ]));
+      box.appendChild(h('div', { class: 'sub' }, 'Bloqueo de anuncios'));
+      var testBox = h('div', {});
+      box.appendChild(h('div', { class: 'card' }, [
+        row('Desde que abriste esta página', ab.pruned + ' anuncios quitados · ' + ab.scrubbed + ' respuestas limpiadas · ' + ab.popups + ' avisos de YouTube quitados · ' + ab.frames + ' iframes protegidos'),
+        h('div', { class: 'row nb' }, [h('div', { class: 'lbl grow' }, [h('div', { class: 't' }, 'Comprobar las protecciones'), h('div', { class: 'd' }, 'Prueba que cada defensa está puesta. No usa la red.')]),
+          btn('Probar el bloqueo', function () {
+            clear(testBox);
+            var results = ab.selfTest ? ab.selfTest() : [];
+            results.forEach(function (r) { testBox.appendChild(row((r.ok ? '✔ ' : '✖ ') + r.name, r.ok ? 'Correcto' : (r.detail || 'Falló'), r.ok ? 'ok' : 'bad')); });
+            lines.push('', 'Prueba del bloqueo:');
+            results.forEach(function (r) { lines.push((r.ok ? '[ok] ' : '[FALLA] ') + r.name + (r.detail ? ' — ' + r.detail : '')); });
+          }, 'primary')]),
+        testBox
+      ]));
+      box.appendChild(h('div', { class: 'sub' }, 'Gestor de descargas'));
+      box.appendChild(h('div', { class: 'card' }, [
+        dm ? row('Abierto', 'Versión ' + dm.version + ' · yt-dlp ' + (dm.ytdlp ? 'instalado' : 'sin instalar') + ' · ffmpeg ' + (dm.ffmpeg ? 'instalado' : 'sin instalar') + ' · ' + dm.running + ' en curso, ' + dm.waiting + ' en cola')
+           : row('No está abierto', 'Se abre solo al descargar. Su pestaña Herramientas tiene un informe más completo (yt-dlp, ffmpeg y registro).'),
+        h('div', { class: 'row nb' }, [h('div', { class: 'lbl grow' }, [h('div', { class: 't' }, 'Informe para pedir ayuda')]),
+          btn('Copiar informe', function () {
+            var ta = h('textarea', { style: 'position:fixed;opacity:0' });
+            ta.value = lines.join('\n');
+            box.appendChild(ta);
+            ta.select();
+            var ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) { /* ignore */ }
+            ta.remove();
+            if (window.pctube.toast) window.pctube.toast(ok ? 'Informe copiado' : 'No se pudo copiar', 2500);
+          })])
+      ]));
+    }
+    box.appendChild(h('div', { class: 'd' }, 'Reuniendo datos…'));
+    window.pctube.call('diagInfo').then(fill).catch(function (e) {
+      clear(box);
+      box.appendChild(h('div', { class: 'd err' }, 'No se pudo leer el estado: ' + e.message));
+    });
+    return [box];
   }
 
   // ---------- Shortcuts ----------
@@ -651,6 +733,14 @@
             { value: 'hidden', label: 'Solo con la ventana oculta o minimizada' },
             { value: 'off', label: 'Desactivado' }
           ]),
+          choice('uiLanguage', 'Idioma de la interfaz', 'El idioma de los ajustes, avisos y del gestor de descargas. «Automático» usa el de Windows. Se aplica al recargar la página.', [
+            { value: 'auto', label: 'Automático (el de Windows)' },
+            { value: 'es', label: 'Español' },
+            { value: 'en', label: 'English' }
+          ]),
+          textline('proxyUrl', 'Proxy', 'Para conectarse a través de un proxy: http://host:puerto o socks5://host:puerto. Vacío = conexión directa (o la del sistema). Se aplica a las comprobaciones de PC Tube y, si está abierto, al gestor de descargas; la página de YouTube lo usa al reiniciar PC Tube (con usuario y contraseña solo funciona fuera de la ventana de YouTube).', 'http://127.0.0.1:8080', function (v) {
+            return /^(https?|socks4|socks5h?):\/\/[^\s"'<>\\`]{1,200}$/.test(v) ? '' : 'Debe empezar por http://, https://, socks4://, socks5:// o socks5h://';
+          }),
           toggle('alwaysOnTop', 'Mantener siempre visible', 'La ventana queda por encima de las demás. También con la chincheta de la barra superior.'),
           h('div', { class: 'sub' }, 'Copia de seguridad'),
           action('Exportar ajustes', 'Guarda tus ajustes en un archivo .json (no incluye tu sesión de YouTube).', 'Exportar…', function () {
@@ -713,6 +803,9 @@
           ])
         ];
       }
+    },
+    {
+      id: 'diag', title: 'Diagnóstico', build: diagSection
     },
     {
       id: 'about', title: 'Acerca de', build: function () {
@@ -827,6 +920,7 @@
       });
     });
     root = host.attachShadow({ mode: 'open' });
+    if (window.pctube.i18n) window.pctube.i18n.watch(root);
     var style = document.createElement('style');
     style.textContent = CSS;
     pane = h('div', { class: 'pane' });

@@ -105,6 +105,9 @@ pub fn defaults() -> Value {
         "uiGlassB": "#1de9b6",
         "uiGlassImage": "",         // optional picture (https address) as the wallpaper
         "uiHideChat": false,
+        "focusMode": false,         // hide recommendations, comments, Shorts and end cards (Alt+F)
+        "proxyUrl": "",             // "" or http://host:port, socks5://host:port (applies to PC Tube and, when it is open, the download manager)
+        "uiLanguage": "auto",       // auto | es | en
         "uiHidePremium": false,
         "enableFeedFilter": true,
         "filterChannels": "",       // one channel name or @handle per line

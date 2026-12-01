@@ -5,14 +5,47 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::Path,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
+static PROXY: Mutex<Option<ureq::Proxy>> = Mutex::new(None);
+
+/// A proxy address as the settings accept it: http://, https://, socks4://, socks5:// or socks5h://
+/// followed by host[:port] (and optionally user:password@). Empty means "no proxy of our own".
+pub fn valid_proxy(url: &str) -> bool {
+    let rest = ["http://", "https://", "socks4://", "socks5://", "socks5h://"].iter().find_map(|p| url.strip_prefix(p));
+    rest.is_some_and(|r| {
+        !r.is_empty() && r.len() <= 200 && r.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'))
+    })
+}
+
+/// Sets (or, with an empty string, clears) the proxy used by every request this program makes.
+/// Without one, ureq still honours the system's HTTP(S)_PROXY variables.
+pub fn set_proxy(url: &str) -> Result<(), String> {
+    let proxy = if url.trim().is_empty() {
+        None
+    } else {
+        if !valid_proxy(url.trim()) {
+            return Err("el proxy debe ser como http://host:puerto o socks5://host:puerto".into());
+        }
+        Some(ureq::Proxy::new(url.trim()).map_err(|e| e.to_string())?)
+    };
+    *PROXY.lock().unwrap() = proxy;
+    Ok(())
+}
+
+/// An agent that follows the proxy setting. `status_as_error` false lets callers read 4xx/5xx bodies.
+pub fn agent(timeout: Duration, status_as_error: bool) -> ureq::Agent {
+    let b = ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(status_as_error);
+    match PROXY.lock().unwrap().clone() {
+        Some(p) => b.proxy(Some(p)).build().into(),
+        None => b.build().into(),
+    }
+}
+
 pub fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30 * 60)))
-        .build()
-        .into()
+    agent(Duration::from_secs(30 * 60), true)
 }
 
 pub fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
@@ -68,4 +101,21 @@ pub fn expected_hash(sums: &str, file: &str) -> Option<String> {
         let name = p.next()?.trim_start_matches('*');
         (name == file).then(|| hash.to_lowercase())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proxy_addresses_are_checked() {
+        for ok in ["http://127.0.0.1:8080", "socks5://user:pw@host:1080", "https://proxy.example.com", "socks5h://localhost:9050"] {
+            assert!(valid_proxy(ok), "{ok}");
+        }
+        for bad in ["", "127.0.0.1:8080", "ftp://host", "http://", "http://ho st", "http://h\"x", "javascript:alert(1)", "http://a<b"] {
+            assert!(!valid_proxy(bad), "{bad}");
+        }
+        assert!(set_proxy("ftp://nope").is_err());
+        assert!(set_proxy("").is_ok());
+    }
 }

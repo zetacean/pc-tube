@@ -72,6 +72,10 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
 #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 16px; box-shadow: 0 6px 24px var(--shadow); opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 80%; }
 #toast.on { opacity: 1; } #toast.err { border-color: var(--err); }
 .mono { font-family: Consolas, monospace; font-size: 12px; }
+textarea { width: 100%; min-height: 92px; resize: vertical; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 13px/1.4 Consolas, monospace; color: inherit; }
+textarea:focus { outline: 1px solid var(--accent); }
+.form { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-top: 10px; align-items: center; }
+.form label { display: flex; align-items: center; gap: 6px; color: var(--fg2); font-size: 13px; }
 </style>
 </head>
 <body>
@@ -79,9 +83,11 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
 <nav id="nav"></nav>
 <main id="main"></main>
 <div id="toast"></div>
+<script>/*I18N*/</script>
 <script>
 (function () {
   'use strict';
+  var I18N = window.__pctubeI18n;
 
   // ---------- bridge to Rust ----------
   var waiting = {}, nextId = 1;
@@ -106,7 +112,7 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
   // ---------- state ----------
   var S = {
     tab: 'downloads', jobs: [], queue: { items: [], pausedAll: false, schedule: {} }, history: [], histFilter: 'all',
-    settings: null, dir: '', defaultDir: '', ytdlp: null, ffmpeg: null, version: '', tools: {}, ytVersion: undefined, diag: null
+    adding: false, addText: '', settings: null, dir: '', defaultDir: '', ytdlp: null, ffmpeg: null, version: '', tools: {}, ytVersion: undefined, diag: null
   };
 
   // ---------- small helpers ----------
@@ -150,7 +156,7 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
   var toastTimer;
   function toast(msg, err) {
     var t = document.getElementById('toast');
-    t.textContent = msg;
+    t.textContent = I18N ? I18N.t(msg) : msg;
     t.className = 'on' + (err ? ' err' : '');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.className = ''; }, err ? 6000 : 2500);
@@ -230,7 +236,9 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
   }
   function queueRow(it) {
     var sch = S.queue.schedule || {};
-    var wait = it.paused ? h('span', { class: 'tag warn' }, 'En pausa')
+    var retrying = it.attempt && it.retryAt > Date.now()
+      ? h('span', { class: 'tag warn' }, 'Reintento ' + it.attempt + ' en ' + Math.ceil((it.retryAt - Date.now()) / 1000) + ' s') : null;
+    var wait = retrying ? retrying : it.paused ? h('span', { class: 'tag warn' }, 'En pausa')
       : sch.on && !sch.open && !it.force ? h('span', { class: 'tag' }, 'Esperando el horario (' + sch.from + ')') : null;
     return h('div', { class: 'card' }, h('div', { class: 'row' }, [
       h('div', { class: 'grow' }, [h('div', { class: 'title', title: it.label || it.videoId }, [it.label || it.videoId, wait]), h('div', { class: 'd' }, describe(it.opts))]),
@@ -241,8 +249,55 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
       ])
     ]));
   }
+  // ---------- adding links ----------
+  var ADD_DEFAULTS = { mode: 'video', maxHeight: 1080, container: 'mp4', audioFormat: 'mp3', audioQuality: '320K', limit: 0, embedMeta: true };
+  function addPrefs() {
+    var p = {};
+    try { p = JSON.parse(localStorage.getItem('pctube.dm.add') || '{}'); } catch (e) {}
+    return Object.assign({}, ADD_DEFAULTS, p);
+  }
+  function addForm() {
+    var prefs = addPrefs();
+    var ta = h('textarea', { placeholder: 'Pega aquí enlaces de YouTube: vídeos, listas de reproducción o canales (uno por línea)', spellcheck: 'false' });
+    ta.value = S.addText;
+    ta.addEventListener('input', function () { S.addText = ta.value; });
+    var mode = select([['video', 'Vídeo'], ['audio', 'Solo audio']], prefs.mode, function (v) { prefs.mode = v; fmt(); });
+    var height = select([[0, 'La mejor calidad'], [2160, '4K'], [1440, '1440p'], [1080, '1080p'], [720, '720p'], [480, '480p']], prefs.maxHeight, function (v) { prefs.maxHeight = Number(v); });
+    var cont = select([['mp4', 'MP4'], ['mkv', 'MKV'], ['webm', 'WebM']], prefs.container, function (v) { prefs.container = v; });
+    var afmt = select([['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus'], ['flac', 'FLAC'], ['wav', 'WAV']], prefs.audioFormat, function (v) { prefs.audioFormat = v; });
+    var limit = select([[0, 'Todos los vídeos'], [10, 'Los 10 últimos'], [25, 'Los 25 últimos'], [50, 'Los 50 últimos'], [100, 'Los 100 últimos']], prefs.limit, function (v) { prefs.limit = Number(v); });
+    var meta = h('input', { type: 'checkbox', checked: !!prefs.embedMeta });
+    meta.addEventListener('change', function () { prefs.embedMeta = meta.checked; });
+    var vbox = h('span', { class: 'form', style: 'margin:0;gap:8px' }, [height, cont]);
+    var abox = h('span', { class: 'form', style: 'margin:0;gap:8px' }, [afmt]);
+    function fmt() { vbox.style.display = prefs.mode === 'audio' ? 'none' : ''; abox.style.display = prefs.mode === 'audio' ? '' : 'none'; }
+    fmt();
+    var go = btn('Añadir a la cola', function () {
+      var text = ta.value.trim();
+      if (!text) { toast('Pega al menos un enlace', true); return; }
+      try { localStorage.setItem('pctube.dm.add', JSON.stringify(prefs)); } catch (e) {}
+      run('addLinks', { text: text, mode: prefs.mode, maxHeight: prefs.maxHeight, container: prefs.container, audioFormat: prefs.audioFormat,
+        audioQuality: prefs.audioQuality, limit: prefs.limit, embedMeta: prefs.embedMeta }).then(function (r) {
+        var msg = r.added + (r.added === 1 ? ' enlace añadido' : ' enlaces añadidos');
+        if (r.invalid && r.invalid.length) msg += ' · no reconocidos: ' + r.invalid.slice(0, 3).join(', ') + (r.invalid.length > 3 ? '…' : '');
+        toast(msg, r.added === 0);
+        if (r.added > 0) { S.addText = ''; S.adding = false; render(false); }
+      }).catch(function () {});
+    }, 'primary');
+    return h('div', { class: 'card' }, [
+      h('div', { class: 'title' }, 'Añadir enlaces'),
+      h('div', { class: 'd', style: 'margin:2px 0 8px' }, 'Vídeos, listas de reproducción y canales de YouTube. Un canal baja sus vídeos; con «Los N últimos» solo los más recientes.'),
+      ta,
+      h('div', { class: 'form' }, [mode, vbox, abox, limit, h('label', null, [meta, 'Incluir título, canal y carátula'])]),
+      h('div', { class: 'bar-actions', style: 'margin:12px 0 0' }, [go, btn('Cancelar', function () { S.adding = false; render(false); })])
+    ]);
+  }
+
   function renderDownloads(root) {
     var q = S.queue, sch = q.schedule || {};
+    if (S.adding) root.appendChild(addForm());
+    else root.appendChild(h('div', { class: 'bar-actions' }, [btn('Añadir enlaces', function () { S.adding = true; render(false); }, 'primary'),
+      h('span', { class: 'd' }, 'También puedes pegar un enlace con Ctrl + V')]));
     var anyPaused = q.items.some(function (i) { return i.paused; });
     if (sch.on && !sch.open) {
       root.appendChild(h('div', { class: 'banner' }, 'Fuera del horario de descargas (' + sch.from + ' a ' + sch.to + '): lo que añadas espera a que llegue la hora, o pulsa «Iniciar ahora».'));
@@ -396,8 +451,16 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
     ]));
     root.appendChild(h('h2', null, 'El gestor'));
     root.appendChild(h('div', { class: 'card' }, [
+      setting('Idioma', 'El idioma de esta ventana. «Automático» usa el de Windows.',
+        select([['auto', 'Automático (el de Windows)'], ['es', 'Español'], ['en', 'English']], s.language, function (v) { save({ language: v }).then(function () { if (I18N) { I18N.setLang(v); render(true); } }); })),
       setting('Cerrarse al terminar', 'Si la ventana está oculta y no queda nada que hacer, el gestor se cierra solo (PC Tube lo vuelve a abrir cuando lo necesite).',
         toggle(s.autoExit, function (v) { save({ autoExit: v }); })),
+      setting('Avisar al terminar', 'Una notificación de Windows cuando termina una descarga y no estás mirando el gestor. Al pulsarla se abre el archivo.',
+        toggle(s.notify, function (v) { save({ notify: v }); })),
+      setting('Reintentar si falla', 'Si una descarga falla por un problema de red o de YouTube, se vuelve a intentar sola (esperando 30 s, 60 s…). No se reintenta si el vídeo es privado o no está disponible.',
+        select([[0, 'No reintentar'], [1, '1 vez'], [2, '2 veces'], [3, '3 veces'], [5, '5 veces']], s.retries, function (v) { save({ retries: Number(v) }); })),
+      setting('Proxy', 'Para descargar a través de un proxy: http://host:puerto o socks5://host:puerto. Vacío = conexión directa (o la del sistema).',
+        textInput(s.proxy, function (v) { save({ proxy: v }); }, { placeholder: 'http://127.0.0.1:8080', style: 'width:260px' })),
       setting('Mantener yt-dlp al día', 'Busca una versión nueva una vez por semana (YouTube rompe las viejas a menudo).',
         toggle(s.autoUpdate, function (v) { save({ autoUpdate: v }); }))
     ]));
@@ -479,7 +542,26 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
     else if (S.tab === 'settings') renderSettings(main);
     else renderTools(main);
     main.scrollTop = top;
+    translateAll();
   }
+
+  // The page is written in Spanish; with English chosen what is drawn is translated (see scripts/i18n.js).
+  function translateAll() {
+    if (!I18N || I18N.lang() !== 'en') return;
+    ['nav', 'main', 'sum', 'topacts'].forEach(function (id) { I18N.translate(document.getElementById(id)); });
+  }
+
+  // Ctrl+V outside a text box: if it is a YouTube link, open the "add links" form with it.
+  document.addEventListener('paste', function (e) {
+    var t = e.target && e.target.tagName;
+    if (t === 'INPUT' || t === 'TEXTAREA') return;
+    var text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    if (!/(youtube\.com|youtu\.be)\//i.test(text)) return;
+    S.addText = (S.addText ? S.addText + '\n' : '') + text.trim();
+    S.adding = true;
+    S.tab = 'downloads';
+    render(true);
+  });
 
   // ---------- events from the engine ----------
   function job(qid) { for (var i = 0; i < S.jobs.length; i++) if (S.jobs[i].qid === qid) return S.jobs[i]; return null; }
@@ -511,8 +593,16 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
         drop(ev.qid); structural = true;
         if (ev.kind === 'error') toast('No se pudo descargar: ' + ev.msg, true);
         break;
+      case 'retry':
+        drop(ev.qid); structural = true;
+        toast('Falló; reintento ' + ev.attempt + ' de ' + ev.of + ' en ' + ev.secs + ' s', false);
+        break;
       case 'history': loadHistory(); break;
-      case 'settings': S.settings = ev.settings; if (S.tab === 'settings') render(false); break;
+      case 'settings':
+        S.settings = ev.settings;
+        if (I18N && I18N.lang() !== (I18N.setLang(ev.settings.language))) { render(true); break; }
+        if (S.tab === 'settings') render(false);
+        break;
       case 'tool':
         S.tools[ev.tool] = { state: ev.state, msg: ev.msg, pct: ev.pct };
         if (ev.state !== 'working') { S.ytVersion = undefined; loadState().then(function () { if (S.tab === 'tools') { loadYtVersion(); } }); }
@@ -526,6 +616,7 @@ pre { background: var(--panel2); border: 1px solid var(--line); border-radius: 8
     return call('state').then(function (st) {
       S.settings = st.settings; S.dir = st.dir; S.defaultDir = st.defaultDir; S.ytdlp = st.ytdlp; S.ffmpeg = st.ffmpeg;
       S.version = st.version; adoptQueue(st.queue);
+      if (I18N) I18N.setLang(st.settings.language);
       render(false);
     });
   }

@@ -18,7 +18,7 @@
         'border-radius:8px;background:rgba(28,28,28,.95);color:#fff;font:14px Roboto,Arial,sans-serif;' +
         'pointer-events:none;transition:opacity .3s;opacity:0;';
     }
-    toastEl.textContent = msg;
+    toastEl.textContent = window.pctube.i18n ? window.pctube.i18n.t(msg) : msg;
     if (!toastEl.isConnected) document.documentElement.appendChild(toastEl);
     toastEl.style.opacity = '1';
     clearTimeout(toastTimer);

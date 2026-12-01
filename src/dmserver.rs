@@ -128,6 +128,8 @@ fn opts_from(a: &Value) -> Opts {
         embed_meta: a.get("embedMeta").and_then(Value::as_bool).unwrap_or(false),
         remove_categories: text(a, "removeCategories"),
         playlist_id: text(a, "playlistId"),
+        channel_url: String::new(), // only ever set from a parsed link
+        limit: a.get("limit").and_then(Value::as_u64).unwrap_or(0).min(5000) as u32,
     }
 }
 
@@ -156,6 +158,10 @@ pub fn command(cmd: &str, args: Value, reply: Reply) {
         "download" => {
             engine::enqueue(text(&args, "videoId"), opts_from(&args), text(&args, "label"), qid_of(&args).unwrap_or(0), emit);
             ok(reply);
+        }
+        "addLinks" => {
+            let (added, invalid) = engine::add_links(&text(&args, "text"), &opts_from(&args), &emit);
+            reply(Ok(json!({ "added": added, "invalid": invalid })));
         }
         "cancel" => {
             engine::cancel(qid_of(&args)); // no id: all of them

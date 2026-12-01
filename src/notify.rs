@@ -49,10 +49,7 @@ fn thumbnail(video_id: &str) -> Option<PathBuf> {
     if !valid_video_id(video_id) {
         return None;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(4)))
-        .build()
-        .into();
+    let agent = pc_tube::http::agent(std::time::Duration::from_secs(4), true);
     let mut resp = agent.get(&format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")).call().ok()?;
     let bytes = resp.body_mut().with_config().limit(2 << 20).read_to_vec().ok()?;
     let path = crate::config::data_dir().join("toast-thumb.jpg");

@@ -24,8 +24,12 @@ Carga la interfaz normal de <https://www.youtube.com>.
 - **Actualización dentro de la app** (copia instalada): descarga el instalador de GitHub, comprueba su
   suma SHA-256 y se actualiza sola.
 - **PC Tube Descargas** (gestor de descargas aparte): cola con pausa y reanudación, límite de velocidad,
-  horario, nombres y carpetas configurables, subtítulos y miniatura, historial, y herramientas con
-  diagnóstico. Sigue descargando aunque cierres PC Tube.
+  horario, nombres y carpetas configurables, subtítulos y miniatura, historial, reintentos
+  automáticos, aviso de Windows al terminar, y herramientas con diagnóstico. Se le pegan enlaces de
+  vídeos, listas y canales. Sigue descargando aunque cierres PC Tube.
+- **Modo concentración** (`Alt+F`): esconde recomendaciones, comentarios, Shorts y tarjetas de final.
+- **Diagnóstico** (Ajustes → Diagnóstico): estado del bloqueo de anuncios con una autoprueba, versiones
+  y un informe para copiar. **Idioma** español o inglés y **proxy** configurables.
 - **Mini-reproductor** (botón en el reproductor o `Alt+M`): ventana pequeña siempre visible en la
   esquina. Al cerrarlo puedes volver a la ventana completa o pausar el vídeo (configurable).
 - **Descargas** de vídeos y listas de reproducción completas con yt-dlp (`Alt+D`): diálogo con las resoluciones reales del vídeo, formato
@@ -93,6 +97,9 @@ Las compilaciones de depuración aceptan `PCTUBE_DEBUG_PORT=9222` para inspeccio
 con cualquier cliente CDP (`http://127.0.0.1:9222/json`). Esa sesión usa su propio perfil,
 `config-debug.json` y `window-debug.json`, y no comprueba actualizaciones. En cualquier
 compilación, `PCTUBE_NO_AUTOUPDATE=1` desactiva la actualización semanal de yt-dlp.
+
+Las pruebas son `cargo test` (Rust) y `node --test tests/js` (los scripts de la página, contra un
+navegador simulado; hace falta Node 18 o más). Ambas las ejecuta el CI.
 
 Todo lo que depende de cómo YouTube construye su página (anuncios, Shorts, DeArrow, botones
 del reproductor) puede romperse con un cambio suyo; los selectores están en `scripts/`.

@@ -267,6 +267,7 @@
       });
     });
     root = host.attachShadow({ mode: 'open' });
+    if (window.pctube.i18n) window.pctube.i18n.watch(root);
     var style = document.createElement('style');
     style.textContent = CSS;
     var panel = el('div', 'panel');

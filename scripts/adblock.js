@@ -33,6 +33,9 @@
   disguise.set(fakeToString, nativeToString);
   Function.prototype.toString = fakeToString;
 
+  // What the blocker has done since this page was opened (shown in Ajustes -> Diagnostico).
+  var stats = { pruned: 0, scrubbed: 0, popups: 0, frames: 0 };
+
   // Keys removed from player/next/browse payloads.
   var DROP_KEYS = { adPlacements: [], playerAds: false, adSlots: [] };
   // List items that are ads in feeds, watch-next panels and search results.
@@ -63,13 +66,17 @@
     if (!node || typeof node !== 'object' || depth > 60) return;
     if (Array.isArray(node)) {
       for (var i = node.length - 1; i >= 0; i--) {
-        if (isAdItem(node[i])) node.splice(i, 1);
+        if (isAdItem(node[i])) { node.splice(i, 1); stats.pruned++; }
         else prune(node[i], depth + 1);
       }
       return;
     }
     for (var key in DROP_KEYS) {
-      if (key in node) node[key] = DROP_KEYS[key];
+      if (key in node) {
+        var had = node[key];
+        if (Array.isArray(had) ? had.length : had) stats.pruned++;
+        node[key] = DROP_KEYS[key];
+      }
     }
     for (var k in node) {
       var v = node[k];
@@ -135,6 +142,7 @@
   var AD_KEYS = /"(?:adPlacements|adSlots|playerAds)"/g;
   function scrub(text) {
     if (typeof text !== 'string' || !HAS_AD_KEYS.test(text)) return text;
+    stats.scrubbed++;
     return text.replace(AD_KEYS, '"no_ads"');
   }
 
@@ -208,6 +216,7 @@
         Object.defineProperty(w.XMLHttpRequest.prototype, prop, Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, prop));
       });
       w.Function.prototype.toString = Function.prototype.toString;
+      stats.frames++;
     } catch (e) { /* cross-origin or already gone */ }
   }
   ['appendChild', 'insertBefore', 'replaceChild'].forEach(function (name) {
@@ -229,13 +238,14 @@
 
   // 6. If YouTube shows its "ad blockers are not allowed" message anyway, take it away and let the
   //    video go on: the popup of the soft warning, and the error screen over the player of the hard one.
-  function dismissEnforcement() {
+  function dismissEnforcement(quiet) {
     if (!enabled()) return;
     var changed = false;
     var msg = document.querySelector('ytd-enforcement-message-view-model');
     if (msg) {
       var dialog = msg.closest('tp-yt-paper-dialog') || msg.closest('ytd-popup-container > *') || msg;
       dialog.remove();
+      stats.popups++;
       Array.prototype.forEach.call(document.querySelectorAll('tp-yt-iron-overlay-backdrop'), function (b) { b.remove(); });
       if (document.body && document.body.style.overflow === 'hidden') document.body.style.overflow = '';
       changed = true;
@@ -247,10 +257,55 @@
       if (screen) screen.style.display = 'none';
       changed = true;
     }
-    if (changed) {
+    if (changed && !quiet) {
       var player = document.getElementById('movie_player');
       try { if (player && player.getPlayerState && player.getPlayerState() === 2) player.playVideo(); } catch (e) { /* ignore */ }
     }
   }
   setInterval(dismissEnforcement, 1000);
+
+  // A quick check that every protection is in place (Ajustes -> Diagnostico -> "Probar el bloqueo").
+  function selfTest() {
+    var out = [];
+    function check(name, fn) {
+      var ok = false, detail = '';
+      try { var r = fn(); ok = r === true; if (!ok && typeof r === 'string') detail = r; } catch (e) { detail = String(e && e.message || e); }
+      out.push({ name: name, ok: ok, detail: detail });
+    }
+    check('El bloqueo está activado', function () { return enabled(); });
+    check('Quita los anuncios de las respuestas (JSON.parse)', function () {
+      var o = JSON.parse('{"adPlacements":[{"a":1}],"playerAds":true,"adSlots":[1],"keep":1}');
+      return o.adPlacements.length === 0 && o.playerAds === false && o.adSlots.length === 0 && o.keep === 1;
+    });
+    check('Quita los anuncios de las listas', function () {
+      var o = JSON.parse('{"contents":[{"adSlotRenderer":{}},{"videoRenderer":{"id":"x"}}]}');
+      return o.contents.length === 1 && !!o.contents[0].videoRenderer;
+    });
+    check('Se hace pasar por las funciones nativas', function () {
+      return [JSON.parse, window.fetch, Response.prototype.json].every(function (f) { return /\[native code\]/.test(Function.prototype.toString.call(f)); });
+    });
+    check('Limpia las respuestas en bruto (fetch / XHR)', function () {
+      return scrub('{"adSlots":[1],"playerAds":[2],"adPlacements":[3]}').indexOf('"adSlots"') === -1;
+    });
+    check('Protege los iframes ocultos', function () {
+      var f = document.createElement('iframe');
+      f.style.display = 'none';
+      document.documentElement.appendChild(f);
+      var ok = f.contentWindow && f.contentWindow.fetch === window.fetch && f.contentWindow.JSON.parse === JSON.parse;
+      f.remove();
+      return ok === true;
+    });
+    check('Quita el aviso de YouTube si aparece', function () {
+      var d = document.createElement('div');
+      d.appendChild(document.createElement('ytd-enforcement-message-view-model'));
+      document.documentElement.appendChild(d);
+      dismissEnforcement(true);
+      var gone = !document.querySelector('ytd-enforcement-message-view-model');
+      d.remove();
+      return gone;
+    });
+    return out;
+  }
+  stats.selfTest = selfTest;
+  if (window.pctube) window.pctube.adblock = stats;
 })();

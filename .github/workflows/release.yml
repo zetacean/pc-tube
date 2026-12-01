@@ -59,7 +59,9 @@ jobs:
 
       - name: Tests (only when CI did not run)
         if: steps.ci.outputs.state == 'none'
-        run: cargo test
+        run: |
+          cargo test
+          node --test tests/js
 
       - name: Build, zip and installer
         shell: pwsh

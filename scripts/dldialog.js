@@ -104,6 +104,7 @@
       });
     });
     var root = host.attachShadow({ mode: 'open' });
+    if (window.pctube.i18n) window.pctube.i18n.watch(root);
     var style = document.createElement('style');
     style.textContent = CSS;
     var box = h('div', { class: 'dlg', role: 'dialog', 'aria-label': 'Descargar vídeo' });

@@ -236,6 +236,15 @@
       css += 'ytd-rich-grid-renderer{--ytd-rich-grid-items-per-row:' + cols + ' !important;}\n';
     }
 
+    if (C.get('focusMode')) {
+      var msg = (window.pctube.i18n ? window.pctube.i18n.t('Modo concentración: busca lo que quieres ver') : 'Modo concentración: busca lo que quieres ver').replace(/["\\\n]/g, '');
+      css += 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer{display:none !important;}\n' +
+        'ytd-browse[page-subtype="home"] #primary::before{content:"' + msg + '";display:block;text-align:center;padding:90px 20px;font-size:18px;color:var(--yt-sys-color-baseline--text-secondary,#aaa);}\n' +
+        'ytd-watch-flexy #secondary,ytd-watch-flexy #related,ytd-comments#comments,#comments.ytd-watch-flexy{display:none !important;}\n' +
+        'ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts],ytd-guide-entry-renderer:has(a[title="Shorts"]),ytd-mini-guide-entry-renderer:has(a[title="Shorts"]),ytd-rich-section-renderer:has(ytd-reel-shelf-renderer){display:none !important;}\n' +
+        'ytd-feed-filter-chip-bar-renderer,#chips-wrapper{display:none !important;}\n' +
+        '.ytp-endscreen-content,.ytp-ce-element,.ytp-suggestion-set,.ytp-pause-overlay,.ytp-cards-teaser,.ytp-videowall-still{display:none !important;}\n';
+    }
     if (C.get('uiHideComments')) css += 'ytd-comments#comments,#comments.ytd-watch-flexy{display:none !important;}\n';
     if (C.get('uiHideRelated')) css += 'ytd-watch-flexy #secondary,ytd-watch-flexy #related{display:none !important;}\n';
     if (C.get('uiHideChips')) css += 'ytd-feed-filter-chip-bar-renderer,#chips-wrapper{display:none !important;}\n';
@@ -322,6 +331,15 @@
   function toggleMode() { C.set('uiMode', isDark() ? 'light' : 'dark'); }
   syncAtStart();
 
+  // Alt+F: turn the focus mode on or off.
+  if (window.pctube.keys) {
+    window.pctube.keys.register('focus', 'Modo concentración', 'Alt+F', function () {
+      var on = !C.get('focusMode');
+      C.set('focusMode', on);
+      if (window.pctube.toast) window.pctube.toast(on ? 'Modo concentración activado' : 'Modo concentración desactivado', 1800);
+    });
+  }
+
   var el = null;
   function apply() {
     var css = build();
@@ -333,7 +351,7 @@
   }
 
   var KEYS = ['uiMode', 'uiTheme', 'uiBg', 'uiSurface', 'uiThemeLight', 'uiBgLight', 'uiSurfaceLight', 'uiAccent', 'uiThumbs', 'uiGridCols', 'uiHideComments',
-    'uiHideRelated', 'uiHideChips', 'uiHideChat', 'uiHidePremium', 'uiGlassBlur', 'uiGlassOpacity', 'uiGlassBorder', 'uiGlassA', 'uiGlassB', 'uiGlassImage'];
+    'uiHideRelated', 'uiHideChips', 'uiHideChat', 'uiHidePremium', 'focusMode', 'uiGlassBlur', 'uiGlassOpacity', 'uiGlassBorder', 'uiGlassA', 'uiGlassB', 'uiGlassImage'];
 
   window.pctube.appearance = {
     themes: THEMES,
@@ -350,7 +368,7 @@
       var d = { uiTheme: 'default', uiBg: '#0f0f0f', uiSurface: '#1a1a1a', uiAccent: '', uiThumbs: 'default',
         uiThemeLight: 'default', uiBgLight: '#ffffff', uiSurfaceLight: '#f2f2f2', uiMode: 'auto',
         uiGridCols: 0, uiZoom: 100, uiHideComments: false, uiHideRelated: false, uiHideChips: false,
-        uiHideChat: false, uiHidePremium: false, customCss: '',
+        uiHideChat: false, uiHidePremium: false, focusMode: false, customCss: '',
         uiGlassBlur: 18, uiGlassOpacity: 45, uiGlassBorder: true, uiGlassA: '#7c4dff', uiGlassB: '#1de9b6', uiGlassImage: '' };
       for (var k in d) C.set(k, d[k]);
     },
